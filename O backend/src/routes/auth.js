@@ -780,6 +780,52 @@ router.post("/patient/setup-password",
   }
 );
 
+// ── Reset password with a one-time code given out by Doctor Booked support ──
+router.post("/patient/recover-with-code", async (req, res) => {
+  const fail = () => res.status(400).json({ error: "Invalid or expired code. Ask support for a new one." });
+  try {
+    const rec = require("../services/patientRecovery");
+    await rec.ensureTable();
+    const uhid = String(req.body.uhid || "").trim().toUpperCase();
+    const code = String(req.body.code || "").trim();
+    const newPassword = String(req.body.newPassword || "");
+    if (!uhid || !/^\d{6}$/.test(code)) return fail();
+    if (newPassword.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters." });
+
+    const { rows } = await pool.query("SELECT id FROM users WHERE uhid=$1 AND role='patient'", [uhid]);
+    const user = rows[0];
+    if (!user) return fail();
+
+    const { rows: cr } = await pool.query(
+      "SELECT * FROM patient_recovery_codes WHERE user_id=$1 AND used_at IS NULL ORDER BY created_at DESC LIMIT 1", [user.id]);
+    const row = cr[0];
+    if (!row) return fail();
+    if (new Date(row.expires_at).getTime() < Date.now() || row.attempts >= rec.MAX_ATTEMPTS) {
+      await pool.query("DELETE FROM patient_recovery_codes WHERE id=$1", [row.id]);
+      return fail();
+    }
+    if (!rec.safeEqual(rec.hashCode(user.id, code), row.code_hash)) {
+      await pool.query("UPDATE patient_recovery_codes SET attempts=attempts+1 WHERE id=$1", [row.id]);
+      return fail();
+    }
+    const used = await pool.query("UPDATE patient_recovery_codes SET used_at=now() WHERE id=$1 AND used_at IS NULL RETURNING id", [row.id]);
+    if (!used.rowCount) return fail();
+
+    const hash = await bcrypt.hash(newPassword, 10);
+    await pool.query("UPDATE users SET password=$1 WHERE id=$2", [hash, user.id]);
+    try {
+      await pool.query(
+        "INSERT INTO data_access_audit (id, actor_id, actor_role, action, resource_type, resource_id, patient_id, ip) VALUES (gen_random_uuid(),$1,'patient','auth.recover_with_code','user',$1,$1,$2)",
+        [user.id, req.headers["cf-connecting-ip"] || req.ip || null]
+      );
+    } catch (_) {}
+    return res.json({ success: true, message: "Password updated. Please log in." });
+  } catch (err) {
+    console.error("[auth recover-with-code]", err.message);
+    return res.status(500).json({ error: "Could not reset password. Please try again." });
+  }
+});
+
 router.post("/patient/reset-password-by-token", async (req, res) => {
   try {
     const { token, newPassword } = req.body;

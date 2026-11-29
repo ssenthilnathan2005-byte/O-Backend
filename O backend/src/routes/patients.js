@@ -8,15 +8,43 @@ const router = express.Router();
 router.get("/", requireAdmin, async (req, res) => {
   try {
     const { rows } = await pool.query(
-      "SELECT id, name, email, created_at FROM users WHERE role='patient' ORDER BY created_at DESC LIMIT 500"
+      "SELECT id, name, email, uhid, created_at FROM users WHERE role='patient' ORDER BY created_at DESC LIMIT 500"
     );
-    res.json(rows.map(r => ({ id: r.id, name: r.name, email: r.email || "", createdAt: r.created_at })));
+    res.json(rows.map(r => ({ id: r.id, name: r.name, email: r.email || "", uhid: r.uhid || "", createdAt: r.created_at })));
   } catch (err) {
     console.error("[patients GET /]", err.message);
     res.status(500).json({ error: err.message });
   }
 });
 
+
+// ── POST /api/patients/:id/recovery-code — admin issues a one-time code ──────
+router.post("/:id/recovery-code", requireAdmin, async (req, res) => {
+  try {
+    const rec = require("../services/patientRecovery");
+    await rec.ensureTable();
+    const { rows } = await pool.query("SELECT id, name, uhid FROM users WHERE id=$1 AND role='patient'", [req.params.id]);
+    const u = rows[0];
+    if (!u) return res.status(404).json({ error: "Patient not found" });
+    const code = rec.newCode();
+    const expires = new Date(Date.now() + rec.TTL_MINUTES * 60 * 1000);
+    await pool.query("DELETE FROM patient_recovery_codes WHERE user_id=$1", [u.id]);
+    await pool.query(
+      "INSERT INTO patient_recovery_codes (id, user_id, code_hash, expires_at, created_by) VALUES ($1,$2,$3,$4,$5)",
+      ["rc_" + require("crypto").randomUUID(), u.id, rec.hashCode(u.id, code), expires, (req.user && req.user.id) || null]
+    );
+    try {
+      await pool.query(
+        "INSERT INTO data_access_audit (id, actor_id, actor_role, action, resource_type, resource_id, patient_id, ip) VALUES (gen_random_uuid(),$1,$2,'admin.patient_recovery_code','user',$3,$3,$4)",
+        [(req.user && req.user.id) || null, (req.user && req.user.role) || null, u.id, req.headers["cf-connecting-ip"] || req.ip || null]
+      );
+    } catch (_) {}
+    res.json({ code, expiresAt: expires.toISOString(), uhid: u.uhid || "", name: u.name });
+  } catch (err) {
+    console.error("[patients recovery-code]", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
 
 // ── PATCH /api/patients/profile — save name, phone, age ──────────────────────
 const { sendPushToPatient } = require("../services/push");
