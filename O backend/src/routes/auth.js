@@ -24,6 +24,8 @@ const UHID_RE = /^DB\d{2,}$/i;
 
 const SECRET = require("../utils/secrets").JWT_SECRET;
 const EXPIRES = process.env.JWT_EXPIRES_IN || "7d";
+// Patients stay logged in until they log out themselves (staff logins keep EXPIRES).
+const PATIENT_EXPIRES = process.env.PATIENT_JWT_EXPIRES_IN || "3650d";
 const ADMIN_CODE = process.env.ADMIN_CODE || "ADMIN-001";
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:5173";
@@ -31,7 +33,7 @@ const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:5173";
 const googleClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 
 function sign(payload) {
-  const tok = jwt.sign(payload, SECRET, { expiresIn: EXPIRES });
+  const tok = jwt.sign(payload, SECRET, { expiresIn: payload && payload.role === "patient" ? PATIENT_EXPIRES : EXPIRES });
   try { require("../db/init").pool.query(
     `INSERT INTO data_access_audit (id,actor_id,actor_role,hospital_id,action,ip) VALUES (gen_random_uuid(),$1,$2,$3,'auth.login',$4)`,
     [payload.id||null, payload.role||null, payload.hospitalId||null, null]

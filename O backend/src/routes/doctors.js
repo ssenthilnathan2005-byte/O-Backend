@@ -150,8 +150,8 @@ router.get("/", async (req, res) => {
     }
 
     const { rows } = req.query.hospitalId
-      ? await pool.query("SELECT id, hospital_id, code, name, specialty, phone, password, bio, photo, price, consultation_fee, doctor_fee, tokens_per_session, walk_in_interval, sessions, session_timings, schedule_config, is_available, years_of_experience, education, languages, status_override, avg_minutes_per_patient, is_active FROM doctors WHERE hospital_id=$1 AND code NOT LIKE '%~%' ORDER BY name ASC", [req.query.hospitalId])
-      : await pool.query("SELECT id, hospital_id, code, name, specialty, phone, password, bio, photo, price, consultation_fee, doctor_fee, tokens_per_session, walk_in_interval, sessions, session_timings, schedule_config, is_available, years_of_experience, education, languages, status_override, avg_minutes_per_patient, is_active FROM doctors WHERE code NOT LIKE '%~%' ORDER BY name ASC");
+      ? await pool.query("SELECT id, hospital_id, code, name, specialty, phone, password, bio, photo, price, consultation_fee, doctor_fee, tokens_per_session, walk_in_interval, sessions, session_timings, schedule_config, is_available, years_of_experience, education, languages, status_override, avg_minutes_per_patient, is_active FROM doctors WHERE hospital_id=$1 AND COALESCE(is_active,1)=1 AND code NOT LIKE '%~%' ORDER BY name ASC", [req.query.hospitalId])
+      : await pool.query("SELECT id, hospital_id, code, name, specialty, phone, password, bio, photo, price, consultation_fee, doctor_fee, tokens_per_session, walk_in_interval, sessions, session_timings, schedule_config, is_available, years_of_experience, education, languages, status_override, avg_minutes_per_patient, is_active FROM doctors WHERE COALESCE(is_active,1)=1 AND code NOT LIKE '%~%' ORDER BY name ASC");
 
     const result = rows.map(row2doctor);
     doctorListCache.set(cacheKey, { data: result, time: Date.now() });
@@ -385,6 +385,16 @@ router.delete("/:id", requireAdminOrHospitalAdmin, async (req, res) => {
     if (req.user.role === "hospital_admin" && req.user.hospitalId !== rows[0].hospital_id) {
       client.release();
       return res.status(403).json({ error: "You can only delete doctors in your own hospital" });
+    }
+
+    // Plan rule: the admin console may delete doctors only in Basic hospitals.
+    // Premium hospitals manage their own doctors from their hospital admin login.
+    if (req.user.role === "admin") {
+      const hp = await client.query("SELECT plan FROM hospitals WHERE id=$1", [rows[0].hospital_id]);
+      if ((hp.rows[0] && hp.rows[0].plan || "premium") !== "basic") {
+        client.release();
+        return res.status(403).json({ error: "This hospital is on the Premium plan. Its doctors are managed from the hospital's own admin login." });
+      }
     }
 
     try {
