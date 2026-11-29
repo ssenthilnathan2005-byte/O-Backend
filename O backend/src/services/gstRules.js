@@ -28,7 +28,7 @@ const RULES = [
 const AMBIGUOUS = [
   {
     prefixes: ["3001", "3002", "3005", "3006"], from: FIRST,
-    reason: "The GST rate for this HSN depends on the exact product (for example blood products, vaccines, dressings and other pharmaceutical goods are treated differently). Check the product against the current rate notification and enter the GST % manually.",
+    reason: "The GST rate for this HSN depends on the exact product (blood products, vaccines, dressings and similar are treated differently), so it was not guessed. Check the current rate notification and enter the GST % manually.",
   },
 ];
 
@@ -55,7 +55,7 @@ function lookup(hsn, asOf) {
   const rule = RULES.find(r => r.prefixes.includes(p4) && inRange(date, r));
   if (rule && rule.ambiguous) {
     return Object.assign(base, { status: "ambiguous", hint: rule.rate, source: rule.source, effectiveFrom: rule.from, ruleId: rule.id, note: rule.note,
-      message: "On " + date + " the general rate was " + rule.rate + "%, but it depends on the product. Verify manually." });
+      message: "On " + date + " the general rate was " + rule.rate + "%, but it depended on the product, so it was not guessed. Enter the GST % manually." });
   }
   if (rule) return Object.assign(base, { status: "ok", rate: rule.rate, source: rule.source, effectiveFrom: rule.from, ruleId: rule.id, note: rule.note,
     message: rule.rate + "% from " + rule.from });

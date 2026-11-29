@@ -649,12 +649,25 @@ router.get("/gst/review", guard, async (req, res) => {
       "SELECT id, name, brand_name, hsn_code, gst_percent FROM inventory_items WHERE hospital_id=$1 AND category='medicines' AND archived_at IS NULL ORDER BY name ASC", [req.hid]);
     const missing = [], different = [];
     let withRate = 0;
+    // last recorded change per medicine: a rate that someone set on purpose (with a reason) is shown as such
+    const last = {};
+    try {
+      await gstAudit.ready;
+      const lc = await pool.query("SELECT DISTINCT ON (item_id) item_id, source, reason, changed_at FROM gst_rate_audit WHERE hospital_id=$1 ORDER BY item_id, changed_at DESC", [req.hid]);
+      for (const l of lc.rows) last[l.item_id] = { source: l.source, reason: l.reason, at: l.changed_at };
+    } catch (_) { /* audit unavailable: the review still works */ }
     for (const r of rows) {
       const rule = gstRules.lookup(r.hsn_code);
       const cur = r.gst_percent == null ? null : Number(r.gst_percent);
       const base = { id: r.id, name: r.name, brandName: r.brand_name || null, hsn: r.hsn_code || null, status: rule.status, suggestedRate: rule.status === "ok" ? rule.rate : null, message: rule.message, note: rule.note };
       if (cur === null) missing.push(base);
-      else { withRate++; if (rule.status === "ok" && cur !== rule.rate) different.push(Object.assign(base, { currentRate: cur })); }
+      else {
+        withRate++;
+        if (rule.status === "ok" && cur !== rule.rate) {
+          const lc = last[r.id];
+          different.push(Object.assign(base, { currentRate: cur, setManually: !!(lc && lc.source === "manual"), lastReason: lc && lc.source === "manual" ? lc.reason : null }));
+        }
+      }
     }
     res.set("Cache-Control", "no-store");
     res.json({
@@ -697,16 +710,28 @@ router.post("/gst/bulk-apply", guard, async (req, res) => {
   } finally { client.release(); }
 });
 
+// "No other direct costs": sets 0 on every active medicine that has none entered, so margins become net margins.
+// Medicines that already have a value are not touched.
+router.post("/inventory/other-cost-default", guard, async (req, res) => {
+  try {
+    const r = await pool.query(
+      "UPDATE inventory_items SET other_direct_cost=0, updated_at=now() WHERE hospital_id=$1 AND category='medicines' AND archived_at IS NULL AND other_direct_cost IS NULL", [req.hid]);
+    try { broadcast("hospital_" + req.hid, { type: "pharmacy_update", status: "stock" }); } catch (_) {}
+    res.json({ ok: true, updated: r.rowCount || 0 });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 router.get("/inventory/:id/gst-history", guard, async (req, res) => {
   try {
     await gstAudit.ready;
     const { rows } = await pool.query(
-      "SELECT old_rate, new_rate, suggested_rate, rule_status, source, reason, changed_by, changed_by_role, changed_at FROM gst_rate_audit WHERE hospital_id=$1 AND item_id=$2 ORDER BY changed_at DESC LIMIT 20",
+      "SELECT a.old_rate, a.new_rate, a.suggested_rate, a.rule_status, a.source, a.reason, a.changed_by, a.changed_by_role, a.changed_at, s.name AS staff_name " +
+      "FROM gst_rate_audit a LEFT JOIN pharmacy_staff s ON s.id = a.changed_by WHERE a.hospital_id=$1 AND a.item_id=$2 ORDER BY a.changed_at DESC LIMIT 20",
       [req.hid, req.params.id]);
     res.set("Cache-Control", "no-store");
     res.json(rows.map(r => ({ oldRate: r.old_rate == null ? null : Number(r.old_rate), newRate: r.new_rate == null ? null : Number(r.new_rate),
       suggestedRate: r.suggested_rate == null ? null : Number(r.suggested_rate), ruleStatus: r.rule_status, source: r.source, reason: r.reason,
-      changedBy: r.changed_by, role: r.changed_by_role, at: r.changed_at })));
+      changedBy: r.staff_name || r.changed_by, role: r.changed_by_role, at: r.changed_at })));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
