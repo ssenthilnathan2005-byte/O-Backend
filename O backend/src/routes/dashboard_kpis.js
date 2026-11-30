@@ -52,6 +52,54 @@ const LAB_TAT_SQL =
   "WHERE hospital_id = $1 AND status = 'report_ready' " +
   "AND (ordered_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date";
 
+// ---- Payment split: money actually received, by payment mode ----
+// Sources: OPD consultation fees (bookings.fee_mode), pharmacy counter sales (prescriptions.payment_mode,
+// not charged to an IP bill) and IPD payments (ipd_payments.mode, refunds subtracted). Dates are IST days.
+// Lab has no payment mode stored yet, so it is not part of the split.
+const PAY_MODES = ["cash", "upi", "insurance"];
+async function computeSplit(hospitalId, from, to) {
+  const out = { cash: 0, upi: 0, insurance: 0, other: 0 };
+  const add = (mode, amt) => {
+    const m = String(mode || "").toLowerCase();
+    out[PAY_MODES.includes(m) ? m : "other"] += Number(amt) || 0;
+  };
+  const opd = await pool.query(
+    "SELECT lower(COALESCE(b.fee_mode, '')) AS mode, COALESCE(SUM(b.fee_amount), 0) AS total " +
+    "FROM bookings b JOIN doctors d ON d.id = b.doctor_id " +
+    "WHERE d.hospital_id = $1 AND b.date >= $2 AND b.date <= $3 " +
+    "AND b.fee_paid_at IS NOT NULL AND b.status = 'completed' GROUP BY 1", [hospitalId, from, to]);
+  for (const r of opd.rows) add(r.mode, r.total);
+  const ph = await pool.query(
+    "SELECT lower(COALESCE(payment_mode, 'cash')) AS mode, COALESCE(SUM(bill_amount), 0) AS total " +
+    "FROM prescriptions WHERE hospital_id = $1 AND status = 'handed_over' AND handed_over_at IS NOT NULL " +
+    "AND ip_billed = false AND (handed_over_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date GROUP BY 1",
+    [hospitalId, from, to]);
+  for (const r of ph.rows) add(r.mode, r.total);
+  const ipd = await pool.query(
+    "SELECT lower(COALESCE(mode, '')) AS mode, " +
+    "COALESCE(SUM(CASE WHEN kind = 'refund' THEN -amount ELSE amount END), 0) AS total " +
+    "FROM ipd_payments WHERE hospital_id = $1 " +
+    "AND (created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date GROUP BY 1",
+    [hospitalId, from, to]);
+  for (const r of ipd.rows) add(r.mode, r.total);
+  for (const k of Object.keys(out)) out[k] = Math.round(out[k]);
+  return out;
+}
+
+router.get("/payment-split", requireAuth, requireAnyPerm("revenue", "billing"), async (req, res) => {
+  try {
+    const hospitalId = req.user.role === "admin" ? req.query.hospitalId : req.user.hospitalId;
+    if (!hospitalId) return res.status(400).json({ error: "hospitalId required" });
+    const from = req.query.from, to = req.query.to;
+    if (!DATE_RE.test(from || "") || !DATE_RE.test(to || "") || from > to)
+      return res.status(400).json({ error: "Invalid from/to dates" });
+    if (dayCount(from, to) > 3660) return res.status(400).json({ error: "Range too large" });
+    const split = await computeSplit(hospitalId, from, to);
+    res.set("Cache-Control", "no-store");
+    res.json({ ...split, from, to });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 router.get("/kpis", requireAuth, requirePerm("revenue"), async (req, res) => {
   try {
     const hospitalId = req.user.role === "admin" ? req.query.hospitalId : req.user.hospitalId;
@@ -88,11 +136,13 @@ router.get("/kpis", requireAuth, requirePerm("revenue"), async (req, res) => {
       return m === null ? null : Math.round(Number(m));
     });
 
+    const paymentSplit = await safe(() => computeSplit(hospitalId, from, to));
+
     res.set("Cache-Control", "no-store");
     res.json({
       revenue,
       revenuePrevious,
-      paymentSplit: null,          // no payment-mode data stored yet
+      paymentSplit,                // { cash, upi, insurance, other } actually received
       receivables: rec ? Math.round(Number(rec.total)) : null,
       unbilledAccounts: rec ? Number(rec.accounts) : null,
       tpaApproved: null,           // no TPA / claims table yet
