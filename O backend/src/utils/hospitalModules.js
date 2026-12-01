@@ -13,6 +13,7 @@ const MODULES = {
   lab:          { label: "Laboratory",        path: "/hospital-admin/lab" },
   ambulance:    { label: "Ambulance",         path: null },
   inventory:    { label: "Inventory",         path: "/hospital-admin/inventory" },
+  insurance:    { label: "Insurance desk",    path: "/hospital-admin/insurance" },
 };
 const ALL = Object.keys(MODULES);
 
@@ -30,6 +31,11 @@ const TYPE_MODULES = {
   diabetology: ["pharmacy", "lab", "inventory"],
   clinic:      [],
 };
+
+// Insurance desk is on by default wherever IPD is on.
+for (const k of Object.keys(TYPE_MODULES)) {
+  if (TYPE_MODULES[k].includes("ipd") && !TYPE_MODULES[k].includes("insurance")) TYPE_MODULES[k].push("insurance");
+}
 
 // override = array of module keys the admin chose, or null for the type defaults
 function resolveModules(type, override) {

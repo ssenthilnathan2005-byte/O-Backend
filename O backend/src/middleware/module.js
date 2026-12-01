@@ -3,7 +3,7 @@ const jwt = require("jsonwebtoken");
 const SECRET = require("../utils/secrets").JWT_SECRET;
 const { getHospitalModules } = require("../utils/hospitalModules");
 
-const STAFF_ROLES = ["hospital_admin", "pharmacy", "nurse", "front_office", "hospital_lab"];
+const STAFF_ROLES = ["hospital_admin", "pharmacy", "nurse", "front_office", "hospital_lab", "insurance_desk"];
 
 function makeModuleGuard(getModules) {
   return function requireModule(mod) {
