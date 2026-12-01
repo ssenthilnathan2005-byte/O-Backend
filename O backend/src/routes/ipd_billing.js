@@ -8,6 +8,7 @@ const { requireAuth } = require("../middleware/auth");
 const { requireAnyPerm } = require("./permissions");
 const { insuranceReceivable: insuranceReceivableOf } = require("../services/insurance_receivable");
 const { insuranceSummary: insuranceSummaryOf } = require("../services/insurance_bill_summary");
+const { syncAdjustment, applyToOutstanding } = require("../services/insurance_adjustment");
 
 const router = express.Router();
 const nid = (p) => p + randomBytes(6).toString("hex");
@@ -192,6 +193,7 @@ async function buildBill(db, stay) {
   const total = money(taxable + cgst + sgst + pharmacyTotal);
   const paid = money(pays.reduce((s, p) => s + (p.kind === "refund" ? -num(p.amount) : num(p.amount)), 0));
   const insuranceReceivable = await insuranceReceivableOf(db, stay.id, stay.hospital_id, money(total - paid));
+  const insuranceAdjustment = await syncAdjustment(db, stay.id, stay.hospital_id, money(total - paid));
   const insurance = await insuranceSummaryOf(db, stay.id, stay.hospital_id, { total, paid, receivable: insuranceReceivable });
   return {
     inwardId: stay.id, hospitalId: stay.hospital_id, patientName: stay.patient_name, phone: stay.phone,
@@ -202,7 +204,7 @@ async function buildBill(db, stay) {
     items: items.map((i) => ({ ...i, qty: num(i.qty), unit_price: num(i.unit_price), amount: num(i.amount) })),
     labTests, labTotal: money(labTests.reduce((t, x) => t + num(x.amount), 0)),
     payments: pays.map((p) => ({ ...p, amount: num(p.amount) })),
-    itemsTotal, pharmacyTotal, subtotal, discount, discountType, discountValue, taxable, cgstRate, sgstRate, cgst, sgst, total, paid, balance: money(total - paid), insuranceReceivable, insurance,
+    itemsTotal, pharmacyTotal, subtotal, discount, discountType, discountValue, taxable, cgstRate, sgstRate, cgst, sgst, total, paid, grossBalance: money(total - paid), insuranceAdjustment, balance: money(total - paid - insuranceAdjustment), insuranceReceivable, insurance,
   };
 }
 
@@ -257,6 +259,7 @@ router.get("/summary", requireAuth, collectionsPerm, async (req, res) => {
                FROM b)
        SELECT id, patient_name, phone, ward, bed_number, status, discharged_at, tot AS total, paid, tot - paid AS balance FROM f WHERE tot - paid > 0
         ORDER BY (status='discharged') DESC, 10 DESC LIMIT 50`, [hid]);
+    await applyToOutstanding(pool, hid, st);
     res.set("Cache-Control", "no-store");
     res.json({
       collectedToday: money(c[0].today), collectedMonth: money(c[0].month),
@@ -470,8 +473,20 @@ router.billStatus = async (db, inwardId, hospitalId) => {
   const b = await buildBill(db, stay);
   // Cashless: the insurer's authorised share is not owed by the patient, so it does not block discharge.
   const rec = Number(b.insuranceReceivable) || 0;
-  const owed = Math.round((b.balance - rec) * 100) / 100;
+  const owed = Math.round((b.total - b.paid - rec) * 100) / 100;
   return { total: b.total, paid: b.paid, balance: owed, insuranceReceivable: rec, isPaid: owed <= 0.009 };
 };
+
+// GET /ipd-billing/:inwardId/insurance-adjustments - history of the automatic Insurance Adjustment on this bill
+router.get("/:inwardId/insurance-adjustments", requireAuth, staff, async (req, res) => {
+  try {
+    const stay = await loadStay(pool, req.params.inwardId, hospitalOf(req));
+    if (!stay) return res.status(404).json({ error: "Admission not found" });
+    const { rows } = await pool.query(
+      "SELECT id, claim_id, action, old_amount, new_amount, reason, created_at FROM ipd_insurance_adjustment_history WHERE inward_id=$1 ORDER BY created_at DESC LIMIT 100", [stay.id]);
+    res.set("Cache-Control", "no-store");
+    res.json(rows.map((r) => ({ ...r, old_amount: num(r.old_amount), new_amount: num(r.new_amount) })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 module.exports = router;
