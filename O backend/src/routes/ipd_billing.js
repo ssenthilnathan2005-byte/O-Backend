@@ -6,6 +6,7 @@ const { randomBytes } = require("crypto");
 const { pool } = require("../db/init");
 const { requireAuth } = require("../middleware/auth");
 const { requireAnyPerm } = require("./permissions");
+const { insuranceReceivable: insuranceReceivableOf } = require("../services/insurance_receivable");
 
 const router = express.Router();
 const nid = (p) => p + randomBytes(6).toString("hex");
@@ -189,6 +190,7 @@ async function buildBill(db, stay) {
   const sgst = money((taxable * sgstRate) / 100);
   const total = money(taxable + cgst + sgst + pharmacyTotal);
   const paid = money(pays.reduce((s, p) => s + (p.kind === "refund" ? -num(p.amount) : num(p.amount)), 0));
+  const insuranceReceivable = await insuranceReceivableOf(db, stay.id, stay.hospital_id, money(total - paid));
   return {
     inwardId: stay.id, hospitalId: stay.hospital_id, patientName: stay.patient_name, phone: stay.phone,
     ward: stay.ward, bedNumber: stay.bed_number, doctor: stay.admitting_doctor_name,
@@ -198,7 +200,7 @@ async function buildBill(db, stay) {
     items: items.map((i) => ({ ...i, qty: num(i.qty), unit_price: num(i.unit_price), amount: num(i.amount) })),
     labTests, labTotal: money(labTests.reduce((t, x) => t + num(x.amount), 0)),
     payments: pays.map((p) => ({ ...p, amount: num(p.amount) })),
-    itemsTotal, pharmacyTotal, subtotal, discount, discountType, discountValue, taxable, cgstRate, sgstRate, cgst, sgst, total, paid, balance: money(total - paid),
+    itemsTotal, pharmacyTotal, subtotal, discount, discountType, discountValue, taxable, cgstRate, sgstRate, cgst, sgst, total, paid, balance: money(total - paid), insuranceReceivable,
   };
 }
 
@@ -464,7 +466,10 @@ router.billStatus = async (db, inwardId, hospitalId) => {
   const stay = await loadStay(db, inwardId, hospitalId);
   if (!stay) return null;
   const b = await buildBill(db, stay);
-  return { total: b.total, paid: b.paid, balance: b.balance, isPaid: b.balance <= 0.009 };
+  // Cashless: the insurer's authorised share is not owed by the patient, so it does not block discharge.
+  const rec = Number(b.insuranceReceivable) || 0;
+  const owed = Math.round((b.balance - rec) * 100) / 100;
+  return { total: b.total, paid: b.paid, balance: owed, insuranceReceivable: rec, isPaid: owed <= 0.009 };
 };
 
 module.exports = router;
