@@ -5,7 +5,7 @@ const { JWT_SECRET } = require("../utils/secrets");
 
 const _docActive = new Map();
 const _staffActive = new Map();
-const _STAFF_TABLES = { nurseId: "nurses", frontOfficeStaffId: "front_office_staff", pharmacyStaffId: "pharmacy_staff", labStaffId: "hospital_lab_staff" };
+const _STAFF_TABLES = { nurseId: "nurses", frontOfficeStaffId: "front_office_staff", pharmacyStaffId: "pharmacy_staff", labStaffId: "hospital_lab_staff", insuranceDeskId: "insurance_desk_staff" };
 function staffActiveCheck(req, res, next) {
   const u = req.user;
   if (!u) return next();

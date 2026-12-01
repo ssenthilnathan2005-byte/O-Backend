@@ -4,7 +4,7 @@ const { pool } = require("../db/init");
 const { requireAuth } = require("../middleware/auth");
 const router = express.Router();
 
-const ROLES = ["doctor", "front_office", "pharmacy", "nurse", "hospital_lab"];
+const ROLES = ["doctor", "front_office", "pharmacy", "nurse", "hospital_lab", "insurance_desk"];
 const MODULES = [
   "revenue", "billing", "all_patients", "live_patients", "beds_wards", "vitals",
   "ipd", "lab", "pharmacy", "inventory", "hr", "attendance",
@@ -34,6 +34,7 @@ const DEFAULTS = {
   pharmacy:     ["pharmacy", "inventory"],
   nurse:        ["beds_wards", "vitals"],
   hospital_lab: ["lab"],
+  insurance_desk: ["insurance", "live_patients", "ipd"],
 };
 
 pool.query(`

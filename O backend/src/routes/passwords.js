@@ -88,6 +88,7 @@ const TABLES = {
   nurse:        { label: "Nurse",        table: "nurses",             code: "nurse_code", first: 1 },
   front_office: { label: "Front Office", table: "front_office_staff", code: "code",       first: 1 },
   lab:          { label: "Laboratory",   table: "hospital_lab_staff", code: "code",       first: 1 },
+  insurance_desk: { label: "Insurance Desk", table: "insurance_desk_staff", code: "code", first: 1 },
   pharmacy:     { label: "Pharmacy",     table: "pharmacy_staff",     code: "code",       first: 0 },
 };
 const ADMIN_LABEL = "Hospital Admin";
@@ -138,7 +139,7 @@ async function applyPassword(type, id, hospitalId, plain) {
 // ── "Last updated" tracking ─────────────────────────────────────────────────
 // password_changed_at is stamped by a database trigger on every login table, so it is correct no matter
 // which route (or script) changes a password. Set up once at start-up; retried if a table is not ready yet.
-const TRACKED = { hospital_admin: "users", doctor: "doctors", nurse: "nurses", front_office: "front_office_staff", lab: "hospital_lab_staff", pharmacy: "pharmacy_staff" };
+const TRACKED = { hospital_admin: "users", doctor: "doctors", nurse: "nurses", front_office: "front_office_staff", lab: "hospital_lab_staff", pharmacy: "pharmacy_staff", insurance_desk: "insurance_desk_staff" };
 let trackingReady = false;
 let trackingRun = null;
 function ensureTracking() {

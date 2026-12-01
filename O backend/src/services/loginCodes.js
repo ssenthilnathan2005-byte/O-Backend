@@ -1,7 +1,7 @@
 "use strict";
 const { pool } = require("../db/init");
 
-const ROLES = { doctor: "d", front_office: "fd", nurse: "n", pharmacy: "ph", lab: "lb" };
+const ROLES = { doctor: "d", front_office: "fd", nurse: "n", pharmacy: "ph", lab: "lb", insurance_desk: "ins" };
 
 const ready = (async () => {
   await pool.query("CREATE TABLE IF NOT EXISTS login_code_counters (prefix TEXT NOT NULL, role TEXT NOT NULL, last_n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (prefix, role))");
@@ -12,7 +12,7 @@ const EXISTS_SQL =
   "SELECT 1 FROM (" +
   "SELECT code AS c FROM doctors UNION ALL SELECT code FROM pharmacy_staff UNION ALL " +
   "SELECT nurse_code FROM nurses UNION ALL SELECT code FROM front_office_staff UNION ALL " +
-  "SELECT code FROM hospital_lab_staff UNION ALL SELECT login_id FROM hospitals UNION ALL SELECT login_id FROM labs" +
+  "SELECT code FROM hospital_lab_staff UNION ALL SELECT code FROM insurance_desk_staff UNION ALL SELECT login_id FROM hospitals UNION ALL SELECT login_id FROM labs" +
   ") t WHERE LOWER(c) = LOWER($1) LIMIT 1";
 
 // Issues e.g. vhhd01, vhhfd01. Counters only go up, so a code is never handed out twice,

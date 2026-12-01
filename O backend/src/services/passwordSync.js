@@ -7,7 +7,7 @@ const { pool } = require("../db/init");
 
 const TABLES = {
   doctor: "doctors", nurse: "nurses", front_office: "front_office_staff",
-  lab: "hospital_lab_staff", pharmacy: "pharmacy_staff",
+  lab: "hospital_lab_staff", pharmacy: "pharmacy_staff", insurance_desk: "insurance_desk_staff",
 };
 
 async function hospitalOf(type, id) {

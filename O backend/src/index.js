@@ -141,7 +141,7 @@ app.use("/api/payments/", rateLimit({
 }));
 
 // Staff logins: only failed attempts count
-app.use(["/api/front-office/login", "/api/hospital-lab-staff/login", "/api/pharmacy-owner/login"], rateLimit({
+app.use(["/api/front-office/login", "/api/hospital-lab-staff/login", "/api/insurance-desk-staff/login", "/api/pharmacy-owner/login"], rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30,
   skipSuccessfulRequests: true,
@@ -212,6 +212,7 @@ app.use("/api/inventory", inventoryRoutes);
 app.use("/api/hospital-lab", hospitalLabRoutes);
 app.use("/api/hospital-lab", require("./routes/hospital_lab_public"));
 app.use("/api/hospital-lab-staff", require("./routes/hospital_lab_staff"));
+app.use("/api/insurance-desk-staff", require("./routes/insurance_desk_staff"));
 app.use("/api/nursing", nursingRoutes);
 app.use("/api/prescriptions", pharmacyRoutes);
 app.use("/api/ambulance", ambulanceRoutes);

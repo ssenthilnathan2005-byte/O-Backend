@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 // Hospital activity feed (audit log): who changed what, with before/after values.
 // Fire-and-forget for callers: a logging failure must never break the request it is logging,
 // but every entry is retried and saved to the database (table hospital_activity), never kept only in memory.
@@ -34,11 +34,11 @@ function ensureTable() {
 
 const ROLE_LABEL = {
   doctor: "Doctor", nurse: "Nurse", front_office: "Front office", pharmacy: "Pharmacy",
-  pharmacy_staff: "Pharmacy", hospital_lab: "Lab", hospital_admin: "Hospital admin", admin: "Platform admin",
+  pharmacy_staff: "Pharmacy", hospital_lab: "Lab", insurance_desk: "Insurance desk", hospital_admin: "Hospital admin", admin: "Platform admin",
 };
 const STAFF_TABLES = [
   ["doctorId", "doctors"], ["nurseId", "nurses"], ["frontOfficeStaffId", "front_office_staff"],
-  ["pharmacyStaffId", "pharmacy_staff"], ["labStaffId", "hospital_lab_staff"],
+  ["pharmacyStaffId", "pharmacy_staff"], ["labStaffId", "hospital_lab_staff"], ["insuranceDeskId", "insurance_desk_staff"],
 ];
 
 // Who is acting: name and hospital. Doctor/front-office/pharmacy/lab tokens carry no name or hospital, so look them up.

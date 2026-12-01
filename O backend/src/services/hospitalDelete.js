@@ -4,7 +4,7 @@ const RELATED_TABLES = [
   "pharmacy_gst_profile", "pharmacy_bill_counters", "pharmacy_invoice_counter",
   "pharmacy_invoice_register", "pharmacy_bill_invoice", "pharmacy_imports",
   "pharmacy_med_categories", "hr_salary_paid", "hr_events", "hospital_staff",
-  "front_office_staff", "hospital_lab_staff", "hospital_integrations", "bookings", "inward_patients",
+  "front_office_staff", "hospital_lab_staff", "insurance_desk_staff", "hospital_integrations", "bookings", "inward_patients",
 ];
 
 async function hasColumn(client, table, column) {
