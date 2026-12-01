@@ -113,9 +113,13 @@ router.get("/preauth", requireAuth, desk, async (req, res) => {
     const hid = hospitalOf(req);
     if (!hid) return res.status(400).json({ error: "hospitalId required" });
     const statuses = GROUPS[req.query.group] || null;
+      const grp = GROUPS[req.query.group] ? req.query.group : null;
+      const SETTLED = "EXISTS (SELECT 1 FROM insurance_claims sc WHERE sc.inward_id = pr.inward_id AND sc.status = 'settled')";
+      const cond = grp === "closed" ? "(pr.status = ANY($2) OR (pr.status IN ('approved','partially_approved') AND " + SETTLED + "))" : "($2::text[] IS NULL OR pr.status = ANY($2))";
+      const extra = grp === "approved" ? " AND NOT " + SETTLED : "";
     const inwardId = txt(req.query.inwardId, 80);
     const { rows } = await pool.query(
-      SELECT_ROW + ` WHERE pr.hospital_id = $1 AND ($2::text[] IS NULL OR pr.status = ANY($2)) AND ($3::text IS NULL OR pr.inward_id = $3)
+      SELECT_ROW + ` WHERE pr.hospital_id = $1 AND ${cond}${extra} AND ($3::text IS NULL OR pr.inward_id = $3)
                     ORDER BY pr.updated_at DESC LIMIT 500`, [hid, statuses, inwardId]);
     res.set("Cache-Control", "no-store");
     res.json(rows);
