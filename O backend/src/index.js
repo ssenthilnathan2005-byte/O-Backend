@@ -223,6 +223,7 @@ app.use("/api/staff-attendance", require("./routes/staff_attendance"));
 app.use("/api/dashboard", require("./routes/dashboard_kpis"));
 app.use("/api/insurance", require("./routes/insurance"));
 app.use("/api/insurance", require("./routes/insurance_preauth"));
+app.use("/api/insurance", require("./routes/insurance_forms"));
 app.use("/api/insurance", require("./routes/insurance_claims"));
 app.use("/api/patient-insurance", require("./routes/insurance_patient"));
 app.use("/api/pharmacy-stats", require("./routes/pharmacy_stats"));
