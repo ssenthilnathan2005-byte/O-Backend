@@ -12,7 +12,7 @@ const MAP = {
   "hospital-lab": "lab", "hospital-lab-staff": "lab",
   "inventory": "inventory",
   "ambulance": "ambulance",
-  "insurance": "insurance", "insurance-desk": "insurance", "insurance-desk-staff": "insurance",
+  "insurance": "insurance", "insurance-desk": "insurance", "insurance-desk-staff": "insurance", "insurance-referrals": "insurance",
 };
 const guards = {};
 module.exports = function moduleGate(req, res, next) {

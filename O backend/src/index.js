@@ -213,6 +213,7 @@ app.use("/api/hospital-lab", hospitalLabRoutes);
 app.use("/api/hospital-lab", require("./routes/hospital_lab_public"));
 app.use("/api/hospital-lab-staff", require("./routes/hospital_lab_staff"));
 app.use("/api/insurance-desk-staff", require("./routes/insurance_desk_staff"));
+app.use("/api/insurance-referrals", require("./routes/insurance_referrals"));
 app.use("/api/nursing", nursingRoutes);
 app.use("/api/prescriptions", pharmacyRoutes);
 app.use("/api/ambulance", ambulanceRoutes);
