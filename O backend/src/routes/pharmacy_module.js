@@ -950,14 +950,14 @@ router.post("/stock-deduct", guard, async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: row.name + ' is sold in whole ' + (row.pack_unit || 'bottle') + 's only.' });
     }
-    if (Number(row.quantity) + 1e-6 < units) {
+    if (Math.round(Number(row.quantity) * pack) < qty) {
       await client.query("ROLLBACK");
-      return res.status(409).json({ error: "Not enough stock for " + row.name + ": available " + Math.floor(Number(row.quantity) * pack) + ", needed " + qty });
+      return res.status(409).json({ error: "Not enough stock for " + row.name + ": available " + Math.round(Number(row.quantity) * pack) + ", needed " + qty });
     }
 
     const why = String(reason || "").trim();
     const usedBatches = await takeFromBatches(client, row.id, qty);
-    await client.query("UPDATE inventory_items SET quantity=quantity-$1, updated_at=now() WHERE id=$2", [units, row.id]);
+    await client.query("UPDATE inventory_items SET quantity=GREATEST(quantity-$1,0), updated_at=now() WHERE id=$2", [units, row.id]);
     await client.query(
       "INSERT INTO inventory_transactions (id, hospital_id, item_id, type, quantity, reason, created_by) VALUES ($1,$2,$3,'out',$4,$5,$6)",
       ["invtx_" + randomBytes(5).toString("hex"), req.hid, row.id, units,
