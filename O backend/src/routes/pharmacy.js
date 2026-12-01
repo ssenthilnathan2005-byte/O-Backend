@@ -184,7 +184,7 @@ router.post("/inward/:inwardId", requireAuth, requireAnyPerm("beds_wards", "ipd_
       `INSERT INTO prescriptions
         (id, booking_id, doctor_id, doctor_name, patient_id, patient_name,
          hospital_id, hospital_name, items, notes, status, diagnosis, diagnosis_code, patient_type, inward_id)
-       VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10,$11,'IP',$12)
+       VALUES ($1,NULL,(SELECT id FROM doctors WHERE id=$2),$3,(SELECT id FROM users WHERE id=$4),$5,$6,$7,$8,$9,'pending',$10,$11,'IP',$12)
        RETURNING *`,
       [id, doctorId || null, String(doctorName).trim(), patientId, p.patient_name || "",
        hospitalId, hospitalName, JSON.stringify(items), notes, diagnosis, diagnosisCode, p.id]
