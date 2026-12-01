@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 // Central audit recorder. One middleware, mounted once in index.js, watches every change (POST/PUT/PATCH/DELETE)
 // that a logged-in hospital staff member makes anywhere in the API. When the request succeeds it saves an entry
 // in hospital_activity (who, role, what, which record, before -> after, exact time).
@@ -242,6 +242,9 @@ R("PATCH", /^\/hospital-lab\/toggle$/, { cat: "lab", action: "lab.toggle", text:
 R("POST", /^\/hospital-lab-staff\/staff$/, { cat: "hr", action: "hr.lab_created", ent: "lab_staff", name: (c) => pick(c.body, ["name"]) || pick(c.resBody, ["name"]), text: (c, n) => "created a lab login" + (n ? " for " + n : ""), details: (c) => autoDetails(c.body) });
 R("DELETE", /^\/hospital-lab-staff\/staff\/([^/]+)$/, { cat: "hr", action: "hr.lab_removed", ent: "lab_staff", snap: row("hospital_lab_staff"), name: (c) => c.before && c.before.name, text: (c, n) => "removed the lab login of " + (n || ""), details: () => [] });
 R("PATCH", /^\/hospital-lab-staff\/staff\/([^/]+)\/password$/, { cat: "hr", action: "hr.lab_password", ent: "lab_staff", snap: row("hospital_lab_staff"), name: (c) => c.before && c.before.name, text: (c, n) => "changed the password of lab login " + (n || ""), details: () => [] });
+R("POST", /^\/insurance-desk-staff\/staff$/, { cat: "hr", action: "hr.insurance_desk_created", ent: "insurance_desk_staff", name: (c) => pick(c.body, ["name"]) || pick(c.resBody, ["name"]), text: (c, n) => "created an insurance desk login" + (n ? " for " + n : ""), details: (c) => autoDetails(c.body) });
+R("DELETE", /^\/insurance-desk-staff\/staff\/([^/]+)$/, { cat: "hr", action: "hr.insurance_desk_removed", ent: "insurance_desk_staff", snap: row("insurance_desk_staff"), name: (c) => c.before && c.before.name, text: (c, n) => "removed the insurance desk login of " + (n || ""), details: () => [] });
+R("PATCH", /^\/insurance-desk-staff\/staff\/([^/]+)\/password$/, { cat: "hr", action: "hr.insurance_desk_password", ent: "insurance_desk_staff", snap: row("insurance_desk_staff"), name: (c) => c.before && c.before.name, text: (c, n) => "changed the password of insurance desk login " + (n || ""), details: () => [] });
 
 // Inventory
 R("POST", /^\/inventory$/, { cat: "inventory", action: "inventory.item_created", ent: "inventory_item", name: (c) => pick(c.body, ["name"]) || pick(c.resBody, ["name"]), text: (c, n) => "added inventory item " + (n || ""), details: (c) => autoDetails(c.body) });
@@ -294,8 +297,8 @@ R("PUT", /^\/permissions\/([^/]+)$/, {
   },
   needChanges: true,
 });
-const PW_TABLE = { doctor: "doctors", nurse: "nurses", front_office: "front_office_staff", lab: "hospital_lab_staff", pharmacy: "pharmacy_staff" };
-const PW_LABEL = { doctor: "doctor", nurse: "nurse", front_office: "front office", lab: "lab", pharmacy: "pharmacy" };
+const PW_TABLE = { doctor: "doctors", nurse: "nurses", front_office: "front_office_staff", lab: "hospital_lab_staff", pharmacy: "pharmacy_staff", insurance_desk: "insurance_desk_staff" };
+const PW_LABEL = { doctor: "doctor", nurse: "nurse", front_office: "front office", lab: "lab", pharmacy: "pharmacy", insurance_desk: "insurance desk" };
 const pwSnap = async (c) => (PW_TABLE[c.params[0]] ? getRow(PW_TABLE[c.params[0]], c.params[1]) : null);
 for (const base of ["password-management", "staff-management"]) {
   R("POST", new RegExp("^\\/" + base + "\\/([^/]+)\\/([^/]+)\\/show$"), { cat: "hr", action: "hr.password_viewed", ent: "login", snap: pwSnap, name: (c) => c.before && c.before.name, text: (c, n) => "viewed the password of " + (PW_LABEL[c.params[0]] || "staff") + " login " + (n || ""), details: () => [] });
