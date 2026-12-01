@@ -6,6 +6,7 @@ const { randomBytes } = require("crypto");
 const { pool } = require("../db/init");
 const { requireAuth } = require("../middleware/auth");
 const { requireAnyPerm } = require("./permissions");
+const { userIdOfAdmission } = require("../services/patient_link");
 
 const router = express.Router();
 const nid = (p) => p + randomBytes(6).toString("hex");
@@ -179,6 +180,23 @@ router.get("/admissions", requireAuth, desk, async (req, res) => {
     res.set("Cache-Control", "no-store");
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Desk only: the policy details the patient saved in their own login, for the patient linked to this admission.
+// Read-only. The desk form shows it as a pre-fill; nothing is saved until the desk clicks Save.
+router.get("/inward/:id/patient-policy", requireAuth, desk, async (req, res) => {
+  try {
+    const uid = await userIdOfAdmission(pool, req.params.id, hospitalOf(req));
+    if (!uid) return res.json({ found: false });
+    const { rows } = await pool.query(
+      `SELECT insurer_name, policy_number, member_id, policy_holder, to_char(valid_till, 'YYYY-MM-DD') AS valid_till
+         FROM patient_insurance WHERE user_id = $1`, [uid]);
+    const r = rows[0];
+    if (!r) return res.json({ found: false });
+    res.set("Cache-Control", "no-store");
+    res.json({ found: true, insurerName: r.insurer_name || "", policyNumber: r.policy_number || "", memberId: r.member_id || "",
+               policyHolder: r.policy_holder || "", validTill: r.valid_till || "" });
+  } catch (e) { res.json({ found: false }); }
 });
 
 router.get("/inward/:id", requireAuth, desk, async (req, res) => {

@@ -5,6 +5,7 @@ const express = require("express");
 const { pool } = require("../db/init");
 const { requireAuth } = require("../middleware/auth");
 const { insuranceSummary } = require("../services/insurance_bill_summary");
+const { staysOfUser } = require("../services/patient_link");
 
 const router = express.Router();
 const patientOnly = (req, res, next) =>
@@ -67,8 +68,7 @@ const PRE_ORDER = ["approved", "partially_approved", "query", "submitted", "draf
 // GET /patient-insurance/stays - insurance status + split for each of the patient's own admissions
 router.get("/stays", requireAuth, patientOnly, async (req, res) => {
   try {
-    const { rows: stays } = await pool.query(
-      "SELECT id, hospital_id FROM inward_patients WHERE patient_user_id = $1 ORDER BY admitted_at DESC LIMIT 20", [req.user.id]);
+    const stays = await staysOfUser(pool, req.user.id);
     const { billStatus } = require("./ipd_billing");
     const out = [];
     for (const s of stays) {
