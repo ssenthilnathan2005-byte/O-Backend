@@ -22,18 +22,18 @@ pool.query(`
     valid_till    DATE,
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
   );
-`).catch((e) => console.warn("[patient_insurance] migration:", e.message));
+`).then(() => pool.query("ALTER TABLE patient_insurance ADD COLUMN IF NOT EXISTS sum_insured NUMERIC(14,2)")).catch((e) => console.warn("[patient_insurance] migration:", e.message));
 
 // GET /patient-insurance/mine
 router.get("/mine", requireAuth, patientOnly, async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT insurer_name, policy_number, member_id, policy_holder, to_char(valid_till, 'YYYY-MM-DD') AS valid_till
+      `SELECT insurer_name, policy_number, member_id, policy_holder, to_char(valid_till, 'YYYY-MM-DD') AS valid_till, sum_insured
          FROM patient_insurance WHERE user_id = $1`, [req.user.id]);
     const r = rows[0];
     res.set("Cache-Control", "no-store");
     res.json(r ? { insurerName: r.insurer_name || "", policyNumber: r.policy_number || "", memberId: r.member_id || "",
-                   policyHolder: r.policy_holder || "", validTill: r.valid_till || "" } : null);
+                   policyHolder: r.policy_holder || "", validTill: r.valid_till || "", sumInsured: r.sum_insured != null ? String(Number(r.sum_insured)) : "" } : null);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -43,14 +43,16 @@ router.post("/mine", requireAuth, patientOnly, async (req, res) => {
     const b = req.body || {};
     const insurer = txt(b.insurerName, 120), policy = txt(b.policyNumber, 60), member = txt(b.memberId, 60);
     const holder = txt(b.policyHolder, 120);
+    const sumRaw = String(b.sumInsured == null ? "" : b.sumInsured).replace(/[^0-9.]/g, "");
+    const sum = sumRaw && Number.isFinite(Number(sumRaw)) ? Math.min(Number(sumRaw), 100000000000) : null;
     let valid = txt(b.validTill, 10);
     if (valid && !/^\d{4}-\d{2}-\d{2}$/.test(valid)) return res.status(400).json({ error: "Enter the valid-till date as a proper date" });
     if (!insurer && !policy) return res.status(400).json({ error: "Enter the insurance company or the policy number" });
     await pool.query(
-      `INSERT INTO patient_insurance (user_id, insurer_name, policy_number, member_id, policy_holder, valid_till, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6, now())
-       ON CONFLICT (user_id) DO UPDATE SET insurer_name=$2, policy_number=$3, member_id=$4, policy_holder=$5, valid_till=$6, updated_at=now()`,
-      [req.user.id, insurer, policy, member, holder, valid]);
+      `INSERT INTO patient_insurance (user_id, insurer_name, policy_number, member_id, policy_holder, valid_till, sum_insured, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+       ON CONFLICT (user_id) DO UPDATE SET insurer_name=$2, policy_number=$3, member_id=$4, policy_holder=$5, valid_till=$6, sum_insured=$7, updated_at=now()`,
+      [req.user.id, insurer, policy, member, holder, valid, sum]);
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

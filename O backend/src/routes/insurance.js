@@ -189,13 +189,13 @@ router.get("/inward/:id/patient-policy", requireAuth, desk, async (req, res) => 
     const uid = await userIdOfAdmission(pool, req.params.id, hospitalOf(req));
     if (!uid) return res.json({ found: false });
     const { rows } = await pool.query(
-      `SELECT insurer_name, policy_number, member_id, policy_holder, to_char(valid_till, 'YYYY-MM-DD') AS valid_till
+      `SELECT insurer_name, policy_number, member_id, policy_holder, to_char(valid_till, 'YYYY-MM-DD') AS valid_till, sum_insured
          FROM patient_insurance WHERE user_id = $1`, [uid]);
     const r = rows[0];
     if (!r) return res.json({ found: false });
     res.set("Cache-Control", "no-store");
     res.json({ found: true, insurerName: r.insurer_name || "", policyNumber: r.policy_number || "", memberId: r.member_id || "",
-               policyHolder: r.policy_holder || "", validTill: r.valid_till || "" });
+               policyHolder: r.policy_holder || "", validTill: r.valid_till || "", sumInsured: r.sum_insured != null ? String(Number(r.sum_insured)) : "" });
   } catch (e) { res.json({ found: false }); }
 });
 
