@@ -48,21 +48,23 @@ function pageToRows(items, opts) {
   lines.forEach((line, idx) => {
     if (idx > 0 && median > 0 && lines[idx - 1].y - line.y > median * 1.4) rows.push([]);
     line.items.sort((a, b) => a.x - b.x);
-    const cells = [];
+    const cells = [], xs = [];
     let cur = null;
     for (const it of line.items) {
       if (cur && it.x - cur.end < Math.max(9, it.h * 1.1)) {
         cur.text += (it.x - cur.end < 1 ? "" : " ") + it.s;
         cur.end = it.x + it.w;
       } else {
-        if (cur) cells.push(cur.text);
-        cur = { text: it.s, end: it.x + it.w };
+        if (cur) { cells.push(cur.text); xs.push(cur.x0); }
+        cur = { text: it.s, end: it.x + it.w, x0: it.x };
       }
     }
-    if (cur) cells.push(cur.text);
-    rows.push(o.dates === "date" ? cells.map(c => textToDate(c) || c)
+    if (cur) { cells.push(cur.text); xs.push(cur.x0); }
+    const row = o.dates === "date" ? cells.map(c => textToDate(c) || c)
             : o.dates === "iso" ? cells.map(c => { const d = textToDate(c); return d ? d.toISOString().slice(0, 10) : c; })
-            : cells);
+            : cells;
+    row.xs = xs;   // where each cell starts, so an empty cell can be put back in its column
+    rows.push(row);
   });
   return rows;
 }
@@ -111,6 +113,18 @@ function checkGst(row, ix) {
   if (tax != null && pp != null && q != null && Math.abs(pp * q - tax) > Math.max(0.05, tax * 0.01)) warn.push("Taxable amount does not equal Purchase price x Qty - check price and quantity");
   return { gst, warn };
 }
+// An empty cell (no brand, no GST, no batch ...) leaves no text in a PDF, so the row has fewer cells than the header.
+// Put every cell under the header column that starts at or before it, and leave the missing ones empty.
+function alignToHeader(row, hx, n) {
+  const out = new Array(n).fill("");
+  for (let i = 0; i < row.length; i++) {
+    const x = row.xs[i];
+    let j = 0;
+    for (let k = 0; k < n; k++) if (hx[k] - 8 <= x) j = k;
+    out[j] = out[j] ? out[j] + " " + row[i] : row[i];
+  }
+  return out;
+}
 function normalizeTable(rows) {
   normalizeTable.lastChecks = [];
   const checks = normalizeTable.lastChecks;
@@ -144,8 +158,9 @@ function normalizeTable(rows) {
   out.push(outHdr);
   const qtyI = cols.findIndex(c => c.name === "Stock Qty"), unitI = cols.findIndex(c => c.name === "Stock Unit");
   for (let r = hi + 1; r < rows.length; r++) {
-    const row = rows[r];
+    let row = rows[r];
     if (!row.length) { if (out.length > 1) break; else continue; }   // first blank line after the table ends it
+    if (row.length < hdr.length && Array.isArray(row.xs) && Array.isArray(rows[hi].xs) && rows[hi].xs.length === hdr.length) row = alignToHeader(row, rows[hi].xs, hdr.length);
     if (row.length !== hdr.length) continue;                         // notes / totals lines do not fit the table
     if (!/^\d+(\.\d+)?$/.test(clean(row[cols[qtyI].i]))) continue;  // a data row has a numeric quantity
     const unit = unitI >= 0 ? clean(row[cols[unitI].i]) : "";
@@ -203,4 +218,4 @@ async function parsePdfImport(buf, opts) {
   return out;
 }
 
-module.exports = { normalizeTable, parsePdfImport, pdfToRows, pageToRows, textToDate };
+module.exports = { normalizeTable, parsePdfImport, pdfToRows, pageToRows, textToDate, alignToHeader };

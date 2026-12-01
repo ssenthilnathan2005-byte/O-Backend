@@ -4,6 +4,7 @@ const multer = require("multer");
 const { pool } = require("../db/init");
 const { requireAuth } = require("../middleware/auth");
 const { broadcast } = require("../services/ws");
+const respCache = require("../utils/respCache");
 const { randomBytes } = require("crypto");
 const { ready: batchesReady, addBatch } = require("../services/batches");
 const { STD_CATEGORIES } = require("../services/importParser");
@@ -195,7 +196,7 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
     const newQty = Math.round(((onHand + R.tablets) / pack) * 1000000) / 1000000;
     await client.query(
       "UPDATE inventory_items SET quantity=$1, batch_no=COALESCE($2,batch_no), expiry_date=COALESCE($3::date,expiry_date), " +
-      "selling_price=COALESCE($4,selling_price), purchase_price=COALESCE($5,purchase_price), supplier=COALESCE($6,supplier), " +
+      "selling_price=CASE WHEN COALESCE(selling_price,0)=0 THEN COALESCE($4,selling_price) ELSE selling_price END, purchase_price=COALESCE($5,purchase_price), supplier=COALESCE($6,supplier), " +
       "med_category=COALESCE($7,med_category), gst_percent=COALESCE($8,gst_percent), strips_per_box=COALESCE(strips_per_box,$9), " +
       "pack_unit=COALESCE(pack_unit,$10), hsn_code=CASE WHEN $13::text IS NULL THEN hsn_code WHEN hsn_code IS NULL OR hsn_code='' THEN $13::text WHEN $14::boolean THEN $13::text ELSE hsn_code END, brand_name=CASE WHEN $15::text IS NULL THEN brand_name WHEN brand_name IS NULL OR brand_name='' THEN $15::text ELSE brand_name END, updated_at=now() WHERE id=$11 AND hospital_id=$12",
       [newQty, batchNo, expiry, R.sellingPerPack, R.purchasePerPack, supplier, medCat, gst, R.packsPerBox, R.packWord, row.id, req.hid, hsnNew, hsnReplace, brand]);
@@ -275,6 +276,9 @@ router.post("/commit", guard, async (req, res) => {
           out.skipped.length + out.errors.length, req.user.pharmacyStaffId || req.user.id || null]);
     } catch (e) { console.warn("[pharmacy_import] log:", e.message); }
   }
+  // The inventory list is cached for a few minutes. This route is not behind that cache, so clear it here,
+  // otherwise the list keeps showing the old stock (even "No medicines found") right after an import.
+  try { respCache.clearAll(); } catch (_) {}
   try { broadcast("hospital_" + req.hid, { type: "pharmacy_update", status: "stock" }); } catch (_) {}
   res.json(out);
 });

@@ -179,14 +179,17 @@ function evaluateRow(row, existing, today, opts) {
   const purchasePerPack = badPrice ? null : pricePerPack(ppIn, unit.kind, packsPerBox, unitsPerPack);
   const sellingPerPack = badPrice ? null : pricePerPack(spIn, unit.kind, packsPerBox, unitsPerPack);
 
-  if (!existing && spIn === null) add("warn", "no_mrp", "Selling price not set. Set it before billing this medicine.");
-  if (existing && sellingPerPack !== null && Number(existing.selling_price) > 0) {
-    const ratio = sellingPerPack / Number(existing.selling_price);
-    if (ratio > 4 || ratio < 0.25)
-      add("warn", "price_jump", "Price per " + packWord + " (" + rupee(sellingPerPack) + ") is very different from the current " + rupee(existing.selling_price) + ". Check whether it is per strip, box or tablet.");
-  }
-  if (purchasePerPack !== null && sellingPerPack !== null && sellingPerPack < purchasePerPack)
-    add("warn", "margin", "Selling price is lower than the purchase price.");
+  // The invoice price is the purchase price. The selling price (what the pharmacy charges its customers) is not on an invoice:
+  // a saved selling price is never changed by an import; a new medicine gets one only if it is typed in the review screen.
+  if (!badPrice && purchasePerPack === null && !(existing && Number(existing.purchase_price) > 0))
+    add("warn", "no_purchase_price", "Purchase price is missing. Enter the price the supplier charges you, otherwise the margin cannot be worked out.");
+  const savedSelling = existing ? Number(existing.selling_price) : 0;
+  const keepsSaved = !!existing && savedSelling > 0;
+  if (!existing && spIn === null) add("warn", "no_mrp", "Selling price not set. Type your selling price here, or set it in Inventory before billing this medicine.");
+  if (keepsSaved && sellingPerPack !== null && Math.abs(sellingPerPack / savedSelling - 1) >= 0.01)
+    add("warn", "selling_kept", "The saved selling price (" + rupee(savedSelling) + " per " + packWord + ") is kept. This row's selling price is not used. To change it, use Edit in Inventory.");
+  if (!keepsSaved && purchasePerPack !== null && sellingPerPack !== null && sellingPerPack < purchasePerPack)
+    add("warn", "margin", "Selling price (" + rupee(sellingPerPack) + ") is lower than the purchase price (" + rupee(purchasePerPack) + ") per " + packWord + ". You would lose money on every " + packWord + " sold.");
   const gst = toNum(row.gstPercent);
   if (gst !== null && !(gst >= 0 && gst <= 100)) add("warn", "gst", "GST must be between 0 and 100. It will be ignored.");
   if (opts.similar && !existing)
@@ -207,7 +210,8 @@ function evaluateRow(row, existing, today, opts) {
     const per = v => rupee(v) + "/" + packWord + (conv.unitsPerPack > 1 ? " (" + rupee2(v / conv.unitsPerPack) + "/" + labels.baseOne + ")" : "");
     const bits = [];
     if (purchasePerPack !== null) bits.push("Cost " + per(purchasePerPack));
-    if (sellingPerPack !== null) bits.push("MRP " + per(sellingPerPack));
+    if (keepsSaved) bits.push("Selling price stays " + per(savedSelling));
+    else if (sellingPerPack !== null) bits.push("Selling price " + per(sellingPerPack));
     cost = bits.join(" | ");
   }
 

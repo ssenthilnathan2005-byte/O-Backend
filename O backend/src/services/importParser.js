@@ -103,6 +103,11 @@ function mapHeader(row) {
   });
   // Old behaviour kept: a sheet whose only name-like column is "Brand" still uses it as the medicine name.
   if (map.name === undefined && map.brandName !== undefined) { map.name = map.brandName; names.name = names.brandName; delete map.brandName; delete names.brandName; }
+  // Invoice prices are what the supplier charges the pharmacy (see universalImport.js): never the pharmacy's selling price.
+  if (map.sellingPrice !== undefined) {
+    if (map.purchasePrice === undefined) { map.purchasePrice = map.sellingPrice; names.purchasePrice = names.sellingPrice; }
+    delete map.sellingPrice; delete names.sellingPrice;
+  }
   return { map, names, score: Object.keys(map).length };
 }
 
