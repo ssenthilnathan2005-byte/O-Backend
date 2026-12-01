@@ -260,7 +260,6 @@ router.get("/summary", requireAuth, collectionsPerm, async (req, res) => {
        SELECT id, patient_name, phone, ward, bed_number, status, discharged_at, tot AS total, paid, tot - paid AS balance FROM f WHERE tot - paid > 0
         ORDER BY (status='discharged') DESC, 10 DESC LIMIT 50`, [hid]);
     await applyToOutstanding(pool, hid, st);
-    await applyToOutstanding(pool, hid, st);
     res.set("Cache-Control", "no-store");
     res.json({
       collectedToday: money(c[0].today), collectedMonth: money(c[0].month),
