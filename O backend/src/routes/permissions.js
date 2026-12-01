@@ -9,6 +9,7 @@ const MODULES = [
   "revenue", "billing", "all_patients", "live_patients", "beds_wards", "vitals",
   "ipd", "lab", "pharmacy", "inventory", "hr", "attendance",
   "ipd_bed_requests", "ipd_collections", "ipd_patient_ops", "ipd_patient_billing",
+  "insurance",
 ];
 // Sub-permissions of ipd. An ipd saved before they existed (no sub key at all) means all three.
 const IPD_SUBS = ["ipd_bed_requests", "ipd_collections", "ipd_patient_ops", "ipd_patient_billing"];

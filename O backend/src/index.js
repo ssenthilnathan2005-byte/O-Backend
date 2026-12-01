@@ -221,6 +221,7 @@ app.use("/api/prescription-presets", presetRoutes);
 // app.use("/api/hospital-integrations", require("./routes/hospital_integrations"));
 app.use("/api/staff-attendance", require("./routes/staff_attendance"));
 app.use("/api/dashboard", require("./routes/dashboard_kpis"));
+app.use("/api/insurance", require("./routes/insurance"));
 app.use("/api/pharmacy-stats", require("./routes/pharmacy_stats"));
 app.use("/api/pharmacy-module", require("./routes/pharmacy_module"));
 app.use("/api/pharmacy-import", require("./routes/pharmacy_import"));
