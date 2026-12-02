@@ -112,12 +112,15 @@ router.post("/staff", haOnly, async (req, res) => {
     await ready;
     const name = String((req.body || {}).name || "").trim(), phone = String((req.body || {}).phone || "").trim();
     if (!name || !phone) return res.status(400).json({ error: "Name and phone are required" });
-    if (!/^[0-9+\-\s]{7,15}$/.test(phone)) return res.status(400).json({ error: "Enter a valid contact number" });
+    if (!/^[6-9]\d{9}$/.test(phone) || /^(\d)\1{9}$/.test(phone)) return res.status(400).json({ error: "Enter a valid 10-digit mobile number" });
+    const password = String((req.body || {}).password || "");
+    if (password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters" });
+    const pwHash = await bcrypt.hash(password, 10);
     for (let i = 0; i < 6; i++) {
       const code = await issueCode(req.user.hospitalId, "front_office");
       try {
-        const { rows } = await pool.query("INSERT INTO front_office_staff (id, hospital_id, code, name, phone) VALUES ($1,$2,$3,$4,$5) RETURNING id, code, name, phone, is_active, created_at", [id("fos_"), req.user.hospitalId, code, name, phone]);
-        await syncPassword({ type: "front_office", id: rows[0].id, hospitalId: req.user.hospitalId, plain: null, action: "create", actorId: req.user.id });
+        const { rows } = await pool.query("INSERT INTO front_office_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,0) RETURNING id, code, name, phone, is_active, created_at", [id("fos_"), req.user.hospitalId, code, name, phone, pwHash]);
+        await syncPassword({ type: "front_office", id: rows[0].id, hospitalId: req.user.hospitalId, plain: password, action: "create", actorId: req.user.id });
         return res.status(201).json(rows[0]);
       } catch (e) { if (e.code !== "23505") throw e; }
     }
@@ -128,6 +131,11 @@ router.patch("/staff/:sid", haOnly, async (req, res) => {
   try {
     await ready;
     const b = req.body || {};
+    if (typeof b.password === "string") {
+      if (b.password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters" });
+      await pool.query("UPDATE front_office_staff SET password=$1, first_login=0 WHERE id=$2 AND hospital_id=$3", [await bcrypt.hash(b.password, 10), req.params.sid, req.user.hospitalId]);
+      await syncPassword({ type: "front_office", id: req.params.sid, hospitalId: req.user.hospitalId, plain: b.password, action: "change", actorId: req.user.id });
+    }
     if (b.resetPassword) {
       await pool.query("UPDATE front_office_staff SET password=NULL, first_login=0 WHERE id=$1 AND hospital_id=$2", [req.params.sid, req.user.hospitalId]);
       await syncPassword({ type: "front_office", id: req.params.sid, hospitalId: req.user.hospitalId, plain: null, action: "reset", actorId: req.user.id });
