@@ -57,7 +57,7 @@ adminRouter.post("/", async (req, res) => {
       const code = await issueCode(hospitalId, "nurse");
       try {
         const { rows } = await pool.query(
-          "INSERT INTO nurses (id, hospital_id, nurse_code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,1) RETURNING id, nurse_code, name, phone, is_active, first_login, created_at",
+          "INSERT INTO nurses (id, hospital_id, nurse_code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,0) RETURNING id, nurse_code, name, phone, is_active, first_login, created_at",
           [id, hospitalId, code, name, phone, hash]
         );
         await syncPassword({ type: "nurse", id: id, hospitalId: hospitalId, plain: tempPassword, action: "create", actorId: req.user && req.user.id });
@@ -77,7 +77,7 @@ adminRouter.post("/:id/reset-password", async (req, res) => {
     const tempPassword = pick(PW_CHARS, 10);
     const hash = await bcrypt.hash(tempPassword, 10);
     const params = [hash, req.params.id];
-    let sql = "UPDATE nurses SET password=$1, first_login=1 WHERE id=$2 AND is_active=1";
+    let sql = "UPDATE nurses SET password=$1, first_login=0 WHERE id=$2 AND is_active=1";
     if (req.user.role === "hospital_admin") { sql += " AND hospital_id=$3"; params.push(req.user.hospitalId); }
     sql += " RETURNING id, nurse_code, name";
     const { rows } = await pool.query(sql, params);
@@ -131,7 +131,6 @@ authRouter.post("/login", async (req, res) => {
     const n = await findNurse(code);
     if (!n || n.is_active === 0 || !(await bcrypt.compare(String(password), n.password)))
       return res.status(401).json({ error: BAD });
-    if (n.first_login === 1) return res.json({ firstLogin: true });
     const p = payload(n);
     return res.json({ token: sign(p), user: p });
   } catch (err) {
@@ -172,7 +171,7 @@ pool.query(
   "name TEXT NOT NULL, " +
   "phone TEXT NOT NULL, " +
   "password TEXT NOT NULL, " +
-  "first_login INTEGER NOT NULL DEFAULT 1, " +
+  "first_login INTEGER NOT NULL DEFAULT 0, " +
   "is_active INTEGER NOT NULL DEFAULT 1, " +
   "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
 ).catch((e) => console.error("[nurses] table init failed:", e.message));

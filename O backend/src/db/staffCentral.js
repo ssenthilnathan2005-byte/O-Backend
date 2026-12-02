@@ -90,7 +90,7 @@ END $$`;
 const FN_PHARMACY_FIRST = String.raw`
 CREATE OR REPLACE FUNCTION public.staff_pharmacy_first_login() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  NEW.first_login := 1;
+  NEW.first_login := 0;   -- admin-set passwords are final: no forced first-login password change
   RETURN NEW;
 END $$`;
 
@@ -117,6 +117,7 @@ function trig(table, name, timing, fn) {
 }
 
 const LOGIN_TABLES = ["nurses", "front_office_staff", "pharmacy_staff", "hospital_lab_staff"];
+const NO_FORCED_PW_TABLES = [...LOGIN_TABLES, "insurance_desk_staff"];
 
 const STEPS = [
   // 1. columns + documents
@@ -140,6 +141,13 @@ const STEPS = [
   ...LOGIN_TABLES.map(t => trig(t, "staff_login_guard_t", "BEFORE INSERT", "staff_login_guard")),
   trig("hospital_staff", "staff_hr_guard_t", "BEFORE INSERT OR UPDATE", "staff_hr_guard"),
   trig("pharmacy_staff", "staff_pharmacy_first_t", "BEFORE INSERT", "staff_pharmacy_first_login"),
+  // Same guarantee for every staff login table, on insert and update.
+  ...NO_FORCED_PW_TABLES.map(t => trig(t, "staff_no_forced_pw_t", "BEFORE INSERT OR UPDATE", "staff_pharmacy_first_login")),
+  // One-time clean-up: accounts stuck on the old "must change password" flag can log in with the password the admin set.
+  ...NO_FORCED_PW_TABLES.map(t => `DO $do$ BEGIN IF to_regclass('public.${t}') IS NOT NULL THEN
+    ALTER TABLE public.${t} ALTER COLUMN first_login SET DEFAULT 0;
+    UPDATE public.${t} SET first_login = 0 WHERE first_login IS DISTINCT FROM 0;
+  END IF; END $do$`),
   ...LOGIN_TABLES.map(t => trig(t, "hr_ai_defaults", "AFTER INSERT", "staff_login_defaults")),
 ];
 

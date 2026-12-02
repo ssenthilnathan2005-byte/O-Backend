@@ -82,13 +82,14 @@ const audit = (req, type, id, action) =>
     [req.user.hospitalId, req.user.id || null, type, id, action]).catch(() => {});
 
 // ── Role definitions ────────────────────────────────────────────────────────
-// first: value of first_login to set after an admin change (null = column does not exist)
+// first: value of first_login to set after an admin change (null = column does not exist).
+// Always 0: a password set by the Hospital Admin is final, staff are never asked to change it.
 const TABLES = {
   doctor:       { label: "Doctor",       table: "doctors",            code: "code",       first: null },
-  nurse:        { label: "Nurse",        table: "nurses",             code: "nurse_code", first: 1 },
-  front_office: { label: "Front Office", table: "front_office_staff", code: "code",       first: 1 },
-  lab:          { label: "Laboratory",   table: "hospital_lab_staff", code: "code",       first: 1 },
-  insurance_desk: { label: "Insurance Desk", table: "insurance_desk_staff", code: "code", first: 1 },
+  nurse:        { label: "Nurse",        table: "nurses",             code: "nurse_code", first: 0 },
+  front_office: { label: "Front Office", table: "front_office_staff", code: "code",       first: 0 },
+  lab:          { label: "Laboratory",   table: "hospital_lab_staff", code: "code",       first: 0 },
+  insurance_desk: { label: "Insurance Desk", table: "insurance_desk_staff", code: "code", first: 0 },
   pharmacy:     { label: "Pharmacy",     table: "pharmacy_staff",     code: "code",       first: 0 },
 };
 const ADMIN_LABEL = "Hospital Admin";

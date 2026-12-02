@@ -18,7 +18,7 @@ const id = pre => pre + randomBytes(5).toString("hex");
 const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 
 const ready = (async () => {
-  await pool.query("CREATE TABLE IF NOT EXISTS front_office_staff (id TEXT PRIMARY KEY, hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, password TEXT, first_login INTEGER NOT NULL DEFAULT 1, is_active INTEGER NOT NULL DEFAULT 1, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  await pool.query("CREATE TABLE IF NOT EXISTS front_office_staff (id TEXT PRIMARY KEY, hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, password TEXT, first_login INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, created_at TIMESTAMPTZ NOT NULL DEFAULT now())");
   await pool.query("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS checked_in_at TIMESTAMPTZ");
   await pool.query("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS no_show_at TIMESTAMPTZ");
   await pool.query("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS checked_in_by TEXT");
@@ -77,7 +77,6 @@ router.post("/login", async (req, res) => {
     const s = (await staffByCode(code)).rows[0];
     if (!s || s.is_active === 0) { failed(key); return res.status(401).json({ error: "Invalid access code. Please check with your admin." }); }
     if (!(await checkPw(s, password))) { failed(key); return res.status(401).json({ error: "Incorrect password." }); }
-    if (!s.password || s.first_login === 1) return res.json({ firstLogin: true });
     const p = payload(s);
     res.json({ token: sign(p), user: p });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -130,7 +129,7 @@ router.patch("/staff/:sid", haOnly, async (req, res) => {
     await ready;
     const b = req.body || {};
     if (b.resetPassword) {
-      await pool.query("UPDATE front_office_staff SET password=NULL, first_login=1 WHERE id=$1 AND hospital_id=$2", [req.params.sid, req.user.hospitalId]);
+      await pool.query("UPDATE front_office_staff SET password=NULL, first_login=0 WHERE id=$1 AND hospital_id=$2", [req.params.sid, req.user.hospitalId]);
       await syncPassword({ type: "front_office", id: req.params.sid, hospitalId: req.user.hospitalId, plain: null, action: "reset", actorId: req.user.id });
     }
     if (typeof b.isActive === "boolean") await pool.query("UPDATE front_office_staff SET is_active=$1 WHERE id=$2 AND hospital_id=$3", [b.isActive ? 1 : 0, req.params.sid, req.user.hospitalId]);
