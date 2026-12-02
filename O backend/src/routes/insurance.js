@@ -157,6 +157,48 @@ router.patch("/insurers/:id", requireAuth, desk, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ---- standard India insurer / TPA list, added once per hospital ----
+const STD_INSURERS = [
+  "HDFC ERGO", "ICICI Lombard", "Bajaj General Insurance", "TATA AIG", "IFFCO Tokio",
+  "Go Digit", "Acko", "Navi General Insurance", "Universal Sompo", "Cholamandalam MS",
+  "SBI General", "Liberty General Insurance", "Magma General Insurance",
+  "IndusInd General (formerly Reliance General)", "Royal Sundaram", "Shriram General Insurance",
+  "Zurich Kotak", "Generali Central (formerly Future Generali)", "Zuno General Insurance",
+  "New India Assurance", "United India Insurance", "The Oriental Insurance", "National Insurance",
+  "Star Health and Allied Insurance", "Care Health Insurance", "Niva Bupa Health Insurance",
+  "Aditya Birla Health Insurance", "ManipalCigna Health Insurance", "Galaxy Health Insurance",
+  "Narayana Health Insurance", "Prudential HCL Health Insurance",
+  "Ayushman Bharat PM-JAY", "CMCHIS (Tamil Nadu)", "CGHS", "ECHS", "ESIC",
+];
+const STD_TPAS = [
+  "Medi Assist TPA", "MDIndia Health TPA", "Paramount Health Services TPA", "Health India TPA",
+  "Family Health Plan (FHPL) TPA", "Vidal Health TPA", "Heritage Health TPA", "Good Health TPA",
+  "Health Assist TPA (formerly Safeway)", "Health Insurance TPA of India", "Ericson TPA",
+  "Vipul MedCorp TPA", "East West Assist TPA", "Genins India TPA", "Park Mediclaim TPA",
+  "Rothshield TPA", "Medsave TPA", "AKNA Health TPA",
+];
+
+router.post("/insurers/seed", requireAuth, desk, async (req, res) => {
+  try {
+    await ready;
+    const hid = hospitalOf(req);
+    if (!hid) return res.status(400).json({ error: "hospitalId required" });
+    const done = (await pool.query("SELECT 1 FROM insurance_audit WHERE hospital_id=$1 AND action='insurers_seeded' LIMIT 1", [hid])).rows[0];
+    if (done) return res.json({ seeded: false });
+    const by = who(req).by;
+    const all = STD_INSURERS.map((n) => [n, "insurer"]).concat(STD_TPAS.map((n) => [n, "tpa"]));
+    let added = 0;
+    for (const [name, kind] of all) {
+      const r = await pool.query(
+        "INSERT INTO insurers (id, hospital_id, name, kind, created_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+        [nid("ins_"), hid, name, kind, by]);
+      added += r.rowCount;
+    }
+    await audit(hid, req, "insurers_seeded", { added });
+    res.json({ seeded: true, added });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ---- admissions with their insurance summary ----
 router.get("/admissions", requireAuth, desk, async (req, res) => {
   try {
