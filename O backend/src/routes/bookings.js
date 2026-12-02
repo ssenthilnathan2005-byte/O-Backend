@@ -1,4 +1,5 @@
 "use strict";
+const { assertSessionNotOnLeave } = require("../services/sessionLeave");
 const express = require("express");
 const { logAccess } = require("../services/audit");
 const { pool } = require("../db/init");
@@ -176,6 +177,7 @@ router.post("/", requireAuth, async (req, res) => {
       });
     }
     const sessionId = `${doctorId}_${date}_${session}`;
+    try { await assertSessionNotOnLeave(client, doctorId, date, session); } catch (lv) { return res.status(lv.status || 500).json({ error: lv.message, code: lv.code }); }
     const { rows: patientRows } = await client.query("SELECT name FROM users WHERE id=$1", [req.user.id]);
     const patient = patientRows[0];
     const id = `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

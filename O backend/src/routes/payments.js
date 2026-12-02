@@ -1,4 +1,5 @@
 "use strict";
+const { assertSessionNotOnLeave } = require("../services/sessionLeave");
 const express  = require("express");
 const crypto   = require("crypto");
 const Razorpay = require("razorpay");
@@ -76,6 +77,7 @@ router.post("/create-order", requireAuth, async (req, res) => {
       return res.status(409).json({ error: "This hospital now offers free booking. Please go back and book directly.", code: "HOSPITAL_FREE" });
     const sessionId = `${doctorId}_${date}_${session}`;
 
+    try { await assertSessionNotOnLeave(pool, doctorId, date, session); } catch (lv) { return res.status(lv.status || 500).json({ error: lv.message, code: lv.code }); }
     // Check capacity
     const { rows: countRows } = await pool.query(
       "SELECT COUNT(*) as c FROM bookings WHERE session_id=$1 AND payment_done=1 AND status!='cancelled'",

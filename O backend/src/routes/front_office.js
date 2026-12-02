@@ -1,4 +1,5 @@
 "use strict";
+const { assertSessionNotOnLeave } = require("../services/sessionLeave");
 const express = require("express");
 const { getSessionCapacity } = require("../utils/scheduleCapacity");
 const { broadcast } = require("../services/ws");
@@ -347,7 +348,8 @@ router.get("/walkin/doctors", fo, async (req, res) => {
   try {
     const { rows } = await pool.query("SELECT * FROM doctors WHERE hospital_id=$1 AND COALESCE(is_active,1)<>0 ORDER BY name", [req.user.hospitalId]);
     const closedRows = (await pool.query("SELECT doctor_id, date::text AS date, session FROM token_states WHERE is_closed=1 AND date::text >= $1 AND doctor_id = ANY($2)", [todayIST(), rows.map((r) => r.id)])).rows;
-    res.json({ doctors: rows.map((r) => ({ closed: closedRows.filter((c) => c.doctor_id === r.id).map((c) => String(c.date).slice(0, 10) + "|" + c.session), id: r.id, name: r.name, specialty: r.specialty, schedule_config: r.schedule_config, tokens_per_session: r.tokens_per_session, session_timings: r.session_timings || r.sessionTimings || null, sessions: r.sessions ?? null })) });
+    const leaveMap = await require("../services/sessionLeave").leaveKeysByDoctor(rows.map((r) => r.id), todayIST());
+    res.json({ doctors: rows.map((r) => ({ closed: closedRows.filter((c) => c.doctor_id === r.id).map((c) => String(c.date).slice(0, 10) + "|" + c.session).concat(leaveMap[r.id] || []), id: r.id, name: r.name, specialty: r.specialty, schedule_config: r.schedule_config, tokens_per_session: r.tokens_per_session, session_timings: r.session_timings || r.sessionTimings || null, sessions: r.sessions ?? null })) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -377,6 +379,7 @@ router.post("/walkin", fo, async (req, res) => {
     const doctor = dR.rows[0];
     const fullDoc = (await client.query("SELECT * FROM doctors WHERE id=$1", [doctor.id])).rows[0];
     if (!(walkinCapacity(fullDoc, date, session) > 0)) return res.status(400).json({ error: "This doctor does not have this session on the chosen date" });
+    try { await assertSessionNotOnLeave(client, doctor.id, date, session); } catch (lv) { return res.status(lv.status || 500).json({ error: lv.message, code: lv.code }); }
     const closedR = await client.query("SELECT 1 FROM token_states WHERE doctor_id=$1 AND date::text=$2 AND session=$3 AND is_closed=1 LIMIT 1", [doctor.id, date, session]);
     if (closedR.rows.length) return res.status(409).json({ error: "The doctor has ended this session. Choose another session." });
     const hR = await client.query("SELECT name, rate_per_token FROM hospitals WHERE id=$1", [hid]);

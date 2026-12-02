@@ -523,6 +523,7 @@ router.post("/cancel-session", requireDoctorOrAdmin, async (req, res) => {
       [key]
     );
     for (const b of cancelBookings) refundBooking(b.id).catch(() => {});
+    cancelledCache.data = null;
     res.json({ success: true, cancelledKey: key });
   } catch (err) {
     console.error("[tokens cancel-session]", err.message);
@@ -549,4 +550,5 @@ router.get("/cancelled/list", requireAuth, async (req, res) => {
   }
 });
 
+router.bustCancelledCache = () => { cancelledCache.data = null; };
 module.exports = router;

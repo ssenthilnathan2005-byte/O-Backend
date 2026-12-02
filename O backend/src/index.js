@@ -239,6 +239,7 @@ app.use("/api/password-management", require("./routes/passwords"));
 app.use("/api/doctor-account", require("./routes/doctor_password"));
 app.use("/api/staff-management", require("./routes/staff_management"));
 app.use("/api/availability", require("./routes/availability"));
+app.use("/api/leaves", require("./routes/leaves"));
 app.use("/api", require("./routes/maternity"));
 app.use("/api/enquiries", require("./routes/enquiries"));
 app.use("/api/access-requests", require("./routes/access_requests"));

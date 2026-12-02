@@ -1,4 +1,5 @@
 "use strict";
+const { assertSessionNotOnLeave } = require("../services/sessionLeave");
 const express = require("express");
 const router = express.Router();
 const { pool } = require("../db/init");
@@ -231,6 +232,7 @@ async function toolBookToken(args, user) {
     }
 
     const sessionId = `${args.doctorId}_${args.date}_${args.session}`;
+    try { await assertSessionNotOnLeave(client, args.doctorId, args.date, args.session); } catch (lv) { return { error: lv.message }; }
     const id = `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     let finalTokenNumber;
 
