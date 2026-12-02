@@ -4,11 +4,15 @@ const router  = express.Router();
 const { pool } = require("../db/init");
 const { requireAuth } = require("../middleware/auth");
 
-// ── GET /pharmacies (public, no auth) ─────────────────────────────────────────
+// Only these columns are sent to the public.
+// No email, owner name, owner phone or owner id.
+const PUBLIC_COLS = "p.id, p.hospital_id, p.name, p.description, p.address, p.area, p.phone, p.latitude, p.longitude, p.opening_hours, p.logo_url, p.created_at";
+
+// GET /pharmacies (public, no auth)
 router.get("/", async (req, res) => {
   try {
     const { area, q } = req.query;
-    let query = "SELECT p.*, po.name AS owner_name FROM pharmacies p LEFT JOIN pharmacy_owners po ON po.pharmacy_id=p.id WHERE p.is_active=1";
+    let query = "SELECT " + PUBLIC_COLS + " FROM pharmacies p WHERE p.is_active=1";
     const params = [];
     if (area) { params.push(area); query += ` AND LOWER(p.area) LIKE '%'||LOWER($${params.length})||'%'`; }
     if (q)    { params.push(q);    query += ` AND LOWER(p.name) LIKE '%'||LOWER($${params.length})||'%'`; }
@@ -18,11 +22,11 @@ router.get("/", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// ── GET /pharmacies/:id (public) ──────────────────────────────────────────────
+// GET /pharmacies/:id (public)
 router.get("/:id", async (req, res) => {
   try {
     const { rows } = await pool.query(
-      "SELECT p.*, po.name AS owner_name, po.phone AS owner_phone FROM pharmacies p LEFT JOIN pharmacy_owners po ON po.pharmacy_id=p.id WHERE p.id=$1 AND p.is_active=1",
+      "SELECT " + PUBLIC_COLS + " FROM pharmacies p WHERE p.id=$1 AND p.is_active=1",
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: "Pharmacy not found" });
@@ -30,7 +34,7 @@ router.get("/:id", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// ── POST /pharmacies/:id/enquire (optional auth) ──────────────────────────────
+// POST /pharmacies/:id/enquire (optional auth)
 router.post("/:id/enquire", async (req, res) => {
   try {
     const { name, phone, message } = req.body;
@@ -56,7 +60,7 @@ router.post("/:id/enquire", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// ── PATCH /pharmacies/:id/toggle-active (admin only) ─────────────────────────
+// PATCH /pharmacies/:id/toggle-active (admin only)
 router.patch("/:id/toggle-active", async (req, res) => {
   try {
     const jwt = require("jsonwebtoken");
@@ -73,7 +77,7 @@ router.patch("/:id/toggle-active", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// ── GET /pharmacies/:id/enquiries-admin (admin only) ─────────────────────────
+// GET /pharmacies/:id/enquiries-admin (admin only)
 router.get("/:id/enquiries-admin", async (req, res) => {
   try {
     const jwt = require("jsonwebtoken");
