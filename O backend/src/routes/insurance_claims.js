@@ -113,6 +113,87 @@ async function billOf(db, inwardId, hid) {
   } catch (e) { return null; }
 }
 
+// ---- history: patients who have availed insurance ----
+const num = (v) => Number(v) || 0;
+
+router.get("/history", requireAuth, desk, async (req, res) => {
+  try {
+    await ready;
+    const hid = hospitalOf(req);
+    if (!hid) return res.status(400).json({ error: "hospitalId required" });
+    const { rows } = await pool.query(
+      `SELECT ip.id AS inward_id, ip.patient_name, ip.ward, ip.bed_number, ip.status AS admission_status, ip.admitted_at, ip.discharged_at,
+              (SELECT u.uhid FROM users u WHERE u.id = ip.patient_user_id) AS uhid,
+              i1.name AS insurer_name, i2.name AS tpa_name, ii.policy_number,
+              COALESCE((SELECT SUM(p.approved_amount) FROM preauth_requests p WHERE p.inward_id = ip.id AND p.status IN ('approved','partially_approved')), 0) AS preauth_approved,
+              COALESCE((SELECT SUM(c.claim_amount) FROM insurance_claims c WHERE c.inward_id = ip.id AND c.status IN ('submitted','query','approved','settled')), 0) AS claimed,
+              COALESCE((SELECT SUM(c.approved_amount) FROM insurance_claims c WHERE c.inward_id = ip.id AND c.status IN ('approved','settled')), 0) AS claim_approved,
+              COALESCE((SELECT SUM(c.settled_amount) FROM insurance_claims c WHERE c.inward_id = ip.id AND c.status = 'settled'), 0) AS received,
+              (SELECT c.status FROM insurance_claims c WHERE c.inward_id = ip.id ORDER BY c.updated_at DESC LIMIT 1) AS claim_status,
+              GREATEST((SELECT MAX(p.updated_at) FROM preauth_requests p WHERE p.inward_id = ip.id),
+                       (SELECT MAX(c.updated_at) FROM insurance_claims c WHERE c.inward_id = ip.id)) AS last_activity
+         FROM inward_patients ip
+         LEFT JOIN inward_insurance ii ON ii.inward_id = ip.id
+         LEFT JOIN insurers i1 ON i1.id = ii.insurer_id
+         LEFT JOIN insurers i2 ON i2.id = ii.tpa_id
+        WHERE ip.hospital_id = $1
+          AND (EXISTS (SELECT 1 FROM preauth_requests p WHERE p.inward_id = ip.id AND p.status IN ('approved','partially_approved'))
+            OR EXISTS (SELECT 1 FROM insurance_claims c WHERE c.inward_id = ip.id AND c.status IN ('approved','settled')))
+        ORDER BY last_activity DESC NULLS LAST LIMIT 500`, [hid]);
+    res.set("Cache-Control", "no-store");
+    res.json(rows.map((r) => ({ ...r, preauth_approved: num(r.preauth_approved), claimed: num(r.claimed), claim_approved: num(r.claim_approved), received: num(r.received) })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.get("/history/:inwardId", requireAuth, desk, async (req, res) => {
+  try {
+    await ready;
+    const hid = hospitalOf(req);
+    if (!hid) return res.status(400).json({ error: "hospitalId required" });
+    const id = req.params.inwardId;
+    const adm = (await pool.query(
+      `SELECT ip.id, ip.patient_name, ip.ward, ip.bed_number, ip.status AS admission_status, ip.admitted_at, ip.discharged_at, ip.diagnosis,
+              (SELECT u.uhid FROM users u WHERE u.id = ip.patient_user_id) AS uhid
+         FROM inward_patients ip WHERE ip.id = $1 AND ip.hospital_id = $2`, [id, hid])).rows[0];
+    if (!adm) return res.status(404).json({ error: "Not found" });
+    const policy = (await pool.query(
+      `SELECT ii.*, i1.name AS insurer_name, i2.name AS tpa_name
+         FROM inward_insurance ii
+         LEFT JOIN insurers i1 ON i1.id = ii.insurer_id
+         LEFT JOIN insurers i2 ON i2.id = ii.tpa_id
+        WHERE ii.inward_id = $1`, [id])).rows[0] || null;
+    const preauths = (await pool.query("SELECT * FROM preauth_requests WHERE inward_id = $1 AND hospital_id = $2 ORDER BY created_at ASC", [id, hid])).rows;
+    const claims = (await pool.query("SELECT * FROM insurance_claims WHERE inward_id = $1 AND hospital_id = $2 ORDER BY created_at ASC", [id, hid])).rows;
+    const pids = preauths.map((x) => x.id);
+    const cids = claims.map((x) => x.id);
+    const pEvents = pids.length ? (await pool.query("SELECT preauth_id, kind, amount, note, by_user, by_role, created_at FROM preauth_events WHERE preauth_id = ANY($1) ORDER BY created_at ASC", [pids])).rows : [];
+    const cEvents = cids.length ? (await pool.query("SELECT claim_id, kind, amount, note, by_user, by_role, created_at FROM claim_events WHERE claim_id = ANY($1) ORDER BY created_at ASC", [cids])).rows : [];
+    const documents = cids.length ? (await pool.query("SELECT claim_id, label, done, done_by, done_at FROM claim_documents WHERE claim_id = ANY($1) ORDER BY claim_id, sort, label", [cids])).rows : [];
+    const bill = await billOf(pool, id, hid);
+    const timeline = [
+      ...pEvents.map((e) => ({ source: "preauth", ref: e.preauth_id, kind: e.kind, amount: e.amount == null ? null : num(e.amount), note: e.note, by: e.by_user, role: e.by_role, at: e.created_at })),
+      ...cEvents.map((e) => ({ source: "claim", ref: e.claim_id, kind: e.kind, amount: e.amount == null ? null : num(e.amount), note: e.note, by: e.by_user, role: e.by_role, at: e.created_at })),
+    ].sort((a, b) => new Date(a.at) - new Date(b.at));
+    const live = (s) => s !== "cancelled" && s !== "rejected" && s !== "draft";
+    const sum = (arr, f) => arr.reduce((s, x) => s + num(x[f]), 0);
+    const approvedPre = preauths.filter((x) => x.status === "approved" || x.status === "partially_approved");
+    const claimApproved = claims.filter((x) => x.status === "approved" || x.status === "settled");
+    const settled = claims.filter((x) => x.status === "settled");
+    const summary = {
+      preauth_asked: sum(preauths.filter((x) => live(x.status)), "requested_amount"),
+      preauth_approved: sum(approvedPre, "approved_amount"),
+      claimed: sum(claims.filter((x) => live(x.status)), "claim_amount"),
+      claim_approved: sum(claimApproved, "approved_amount"),
+      received: sum(settled, "settled_amount"),
+    };
+    summary.pending = Math.max(0, sum(claims.filter((x) => x.status === "approved"), "approved_amount"));
+    summary.patient_paid = bill ? bill.paid : 0;
+    summary.bill_total = bill ? bill.total : 0;
+    res.set("Cache-Control", "no-store");
+    res.json({ admission: adm, policy, preauths, claims, documents, timeline, bill, summary });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ---- summary cards ----
 router.get("/claims/summary", requireAuth, desk, async (req, res) => {
   try {
