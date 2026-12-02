@@ -48,7 +48,7 @@ router.get("/inbox", requireAnyPerm("insurance"), async (req, res) => {
     const st = String(req.query.status || "");
     const args = [hospitalOf(req)];
     let q = "SELECT * FROM insurance_referrals WHERE hospital_id=$1";
-    if (st) { args.push(st); q += " AND status=$2"; }
+    if (st === "open") q += " AND status IN ('sent','picked')"; else if (st) { args.push(st); q += " AND status=$2"; }
     q += " ORDER BY created_at DESC LIMIT 200";
     res.json((await pool.query(q, args)).rows);
   } catch (e) { res.status(500).json({ error: e.message }); }

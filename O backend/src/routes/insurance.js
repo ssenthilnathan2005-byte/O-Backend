@@ -187,13 +187,10 @@ router.post("/insurers/seed", requireAuth, desk, async (req, res) => {
     if (done) return res.json({ seeded: false });
     const by = who(req).by;
     const all = STD_INSURERS.map((n) => [n, "insurer"]).concat(STD_TPAS.map((n) => [n, "tpa"]));
-    let added = 0;
-    for (const [name, kind] of all) {
-      const r = await pool.query(
-        "INSERT INTO insurers (id, hospital_id, name, kind, created_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
-        [nid("ins_"), hid, name, kind, by]);
-      added += r.rowCount;
-    }
+    const r = await pool.query(
+      "INSERT INTO insurers (id, hospital_id, name, kind, created_by) SELECT u.id, $1, u.name, u.kind, $2 FROM unnest($3::text[], $4::text[], $5::text[]) AS u(id, name, kind) ON CONFLICT DO NOTHING",
+      [hid, by, all.map(() => nid("ins_")), all.map((x) => x[0]), all.map((x) => x[1])]);
+    const added = r.rowCount;
     await audit(hid, req, "insurers_seeded", { added });
     res.json({ seeded: true, added });
   } catch (e) { res.status(500).json({ error: e.message }); }
