@@ -21,13 +21,14 @@ const ready = pool.query(`
   );
   CREATE INDEX IF NOT EXISTS idx_ins_ref_hospital ON insurance_referrals(hospital_id, status);
   CREATE INDEX IF NOT EXISTS idx_ins_ref_inward ON insurance_referrals(inward_id);
+  ALTER TABLE insurance_referrals ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'front';
 `).catch((e) => console.warn("[insurance_referrals] migration:", e.message));
 
-router.post("/", requireAnyPerm("ipd"), async (req, res) => {
+router.post("/", requireAnyPerm("ipd", "insurance"), async (req, res) => {
   try {
     await ready;
     const hid = hospitalOf(req);
-    const { inwardId, note } = req.body || {};
+    const { inwardId, note, source } = req.body || {};
     if (!inwardId) return res.status(400).json({ error: "inwardId is required" });
     const p = (await pool.query("SELECT id, patient_name, phone FROM inward_patients WHERE id=$1 AND hospital_id=$2", [inwardId, hid])).rows[0];
     if (!p) return res.status(404).json({ error: "Patient not found" });
@@ -35,8 +36,8 @@ router.post("/", requireAnyPerm("ipd"), async (req, res) => {
     if (open) return res.status(409).json({ error: "Already sent to the Insurance Desk" });
     const u = who(req), id = nid();
     await pool.query(
-      "INSERT INTO insurance_referrals (id, hospital_id, inward_id, patient_name, phone, note, sent_by, sent_by_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [id, hid, inwardId, p.patient_name, p.phone, note || null, u.id, u.name]);
+      "INSERT INTO insurance_referrals (id, hospital_id, inward_id, patient_name, phone, note, sent_by, sent_by_name, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [id, hid, inwardId, p.patient_name, p.phone, note || null, u.id, u.name, source === "desk" ? "desk" : "front"]);
     res.json({ id, status: "sent" });
   } catch (e) { console.error("[ins-ref create]", e.message); res.status(500).json({ error: e.message }); }
 });
@@ -53,7 +54,7 @@ router.get("/inbox", requireAnyPerm("insurance"), async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.get("/by-inward/:inwardId", requireAnyPerm("ipd"), async (req, res) => {
+router.get("/by-inward/:inwardId", requireAnyPerm("ipd", "insurance"), async (req, res) => {
   try {
     await ready;
     const r = await pool.query("SELECT * FROM insurance_referrals WHERE inward_id=$1 AND hospital_id=$2 ORDER BY created_at DESC LIMIT 1", [req.params.inwardId, hospitalOf(req)]);
