@@ -10,3 +10,10 @@
 
 node_modules/
 .vercel
+.Rhistory
+*.pub
+*.pem
+*.key
+*.keystore
+*.jks
+google-services.json

@@ -17,7 +17,8 @@ const { startScheduler, expireStaleBookings } = require("./services/scheduler");
 // ── Global crash guards ───────────────────────────────────────────────────────
 process.on("uncaughtException", (err) => {
   console.error("[CRASH] uncaughtException:", err.message, err.stack);
-  // Log but don't exit — keeps WS connections alive
+  // State may be corrupt after an uncaught exception: exit and let pm2/Railway restart cleanly.
+  setTimeout(() => process.exit(1), 1000).unref();
 });
 process.on("unhandledRejection", (reason) => {
   console.error("[CRASH] unhandledRejection:", reason);
@@ -87,7 +88,9 @@ const corsOptions = {
       return callback(null, true);
     }
     console.log("[CORS] blocked origin:", origin);
-    return callback(new Error("CORS origin not allowed"));
+    const err = new Error("CORS origin not allowed");
+    err.status = 403;
+    return callback(err);
   },
   credentials: true,
   methods: ["GET","POST","PATCH","PUT","DELETE","OPTIONS"],
@@ -108,6 +111,13 @@ app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev", {
 }));
 
 // ── Rate limiting ─────────────────────────────────────────────────────────────
+// Client key for every limiter. cf-connecting-ip is spoofable unless the origin only
+// accepts traffic from Cloudflare, so it is used ONLY when TRUST_CF_HEADER=1 is set
+// on a server that is firewalled to Cloudflare's IP ranges. Otherwise use req.ip.
+const TRUST_CF_HEADER = process.env.TRUST_CF_HEADER === "1";
+const clientKey = (req) =>
+  (TRUST_CF_HEADER && req.headers["cf-connecting-ip"]) || req.ip || "unknown";
+
 // Global: 3000 req / 15 min per IP
 const apiCache = require("./utils/apiCache");
 app.use(apiCache.invalidateOnWrite);
@@ -118,7 +128,7 @@ app.use("/api/", rateLimit({
   legacyHeaders: false,
   message: { error: "Too many requests — please slow down." },
   skip: (req) => req.method === "OPTIONS",
-  keyGenerator: (req) => req.headers["cf-connecting-ip"] || req.ip || "unknown",
+  keyGenerator: clientKey,
 }));
 
 // Auth: strict to prevent brute force
@@ -128,7 +138,7 @@ app.use("/api/auth/", rateLimit({
   skipSuccessfulRequests: true,
   message: { error: "Too many login attempts — try again in 15 minutes." },
   skip: (req) => req.method === "OPTIONS",
-  keyGenerator: (req) => req.headers["cf-connecting-ip"] || req.ip || "unknown",
+  keyGenerator: clientKey,
 }));
 
 // Payments: strict to prevent abuse
@@ -137,7 +147,7 @@ app.use("/api/payments/", rateLimit({
   max: 30,
   message: { error: "Too many payment requests — please slow down." },
   skip: (req) => req.method === "OPTIONS",
-  keyGenerator: (req) => req.headers["cf-connecting-ip"] || req.ip || "unknown",
+  keyGenerator: clientKey,
 }));
 
 // Staff logins: only failed attempts count
@@ -147,7 +157,7 @@ app.use(["/api/front-office/login", "/api/hospital-lab-staff/login", "/api/insur
   skipSuccessfulRequests: true,
   message: { error: "Too many login attempts — try again in 15 minutes." },
   skip: (req) => req.method !== "POST",
-  keyGenerator: (req) => req.headers["cf-connecting-ip"] || req.ip || "unknown",
+  keyGenerator: clientKey,
 }));
 
 // ── Static uploads ────────────────────────────────────────────────────────────
@@ -261,6 +271,8 @@ app.use((_req, res) => res.status(404).json({ error: "Route not found" }));
 // ── Global error handler ──────────────────────────────────────────────────────
 app.use((err, _req, res, _next) => {
   console.error("[ERROR]", err.message);
+  if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON body" });
+  if (err.type === "entity.too.large")    return res.status(413).json({ error: "Request body too large" });
   if (!res.headersSent) {
     res.status(err.status || 500).json({
       error: ((err.status && err.status < 500) || !require("./utils/secrets").isProduction) ? (err.message || "Internal server error") : "Internal server error"
