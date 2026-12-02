@@ -249,7 +249,7 @@ router.get("/prescriptions", requirePharmacyOrAdmin, async (req, res) => {
     const hospitalId = req.user.role === "pharmacy" ? req.user.hospitalId : req.query.hospitalId;
     if (!hospitalId) return res.status(400).json({ error: "hospitalId required" });
     const { status } = req.query;
-    let query = "SELECT * FROM prescriptions WHERE hospital_id=$1";
+    let query = "SELECT * FROM prescriptions WHERE hospital_id=$1 AND NOT (patient_id IS NULL AND COALESCE(notes,'') LIKE 'Walk-in sale%')";
     const params = [hospitalId];
     if (status) { query += " AND status=$2"; params.push(status); }
     query += " ORDER BY created_at DESC LIMIT 100";
@@ -501,6 +501,141 @@ router.patch("/prescriptions/:id/status", requirePharmacyOrAdmin, async (req, re
 });
 
 // ── GET medicines catalog ─────────────────────────────────────────────────────
+// ── Walk-in / outside-prescription counter bill (pharmacy "Create Bill") ──────────────────
+// Saved as a normal handed-over prescription row with no booking, patient or doctor, so Revenue, Sales History,
+// Patient Purchases, the invoice, the bill number and the Cash/UPI/Insurance split all pick it up unchanged.
+// Walk-in rows are recognised by patient_id IS NULL and notes starting with "Walk-in sale".
+router.post("/walk-in-bill", requirePharmacyOrAdmin, async (req, res) => {
+  const client = await pool.connect();
+  let began = false;
+  const fail = async (code, msg) => {
+    if (began) { try { await client.query("ROLLBACK"); } catch (_) {} began = false; }
+    return res.status(code).json({ error: msg });
+  };
+  try {
+    const hid = req.user.role === "pharmacy" ? req.user.hospitalId : (req.body || {}).hospitalId;
+    if (!hid) return res.status(400).json({ error: "hospitalId required" });
+    const b = req.body || {};
+    const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+    const customer = String(b.customerName || "").trim().slice(0, 120);
+    if (!customer) return res.status(400).json({ error: "Enter the customer name" });
+    const phone = String(b.customerPhone || "").replace(/\D/g, "").slice(0, 15);
+    const doctor = String(b.doctorName || "").trim().slice(0, 120);
+    const source = b.source === "old" ? "Old prescription" : "Outside prescription";
+    const note = String(b.note || "").trim().slice(0, 300);
+    const payMode = String(b.paymentMode || "").toLowerCase();
+    if (!["cash", "upi", "insurance"].includes(payMode)) return res.status(400).json({ error: "Select the payment mode collected at the counter" });
+    const discPct = Number(b.discountPct) || 0;
+    if (!(discPct >= 0 && discPct <= 100)) return res.status(400).json({ error: "Discount must be between 0 and 100" });
+
+    const raw = Array.isArray(b.items) ? b.items.slice(0, 60) : [];
+    if (!raw.length) return res.status(400).json({ error: "Add at least one medicine" });
+    const clean = [];
+    for (const l of raw) {
+      const inventoryItemId = l && l.inventoryItemId ? String(l.inventoryItemId) : "";
+      const name = String((l && l.name) || "").trim().slice(0, 200);
+      const qtyRaw = Number(l && l.quantity);
+      const up = Math.round(Number(l && l.unitPrice) * 10000) / 10000;
+      if (!inventoryItemId && !name) return res.status(400).json({ error: "Enter a medicine name for every line" });
+      if (!(qtyRaw > 0) || qtyRaw > 100000) return res.status(400).json({ error: "Enter a valid quantity for " + (name || "every medicine") });
+      if (!(up >= 0) || up > 10000000) return res.status(400).json({ error: "Enter a valid rate for " + (name || "every medicine") });
+      clean.push({ inventoryItemId, name, qty: inventoryItemId ? Math.round(qtyRaw) : qtyRaw, up });
+    }
+
+    await billReady;
+    await client.query("BEGIN"); began = true;
+    const hosp = await client.query("SELECT name FROM hospitals WHERE id=$1", [hid]);
+    if (!hosp.rows.length) return fail(404, "Hospital not found");
+
+    // Same per-hospital bill counter as the prescription bills, inside this transaction (rolls back with it).
+    const bn = await client.query(
+      "INSERT INTO pharmacy_bill_counters (hospital_id, last_no) VALUES ($1, 1) " +
+      "ON CONFLICT (hospital_id) DO UPDATE SET last_no = pharmacy_bill_counters.last_no + 1 RETURNING last_no", [hid]);
+    const billNo = bn.rows[0].last_no;
+
+    const { takeFromBatches } = require("../services/batches");
+    const items = [], dispensed = [], manual = [];
+    let subtotal = 0, tabletsSold = 0;
+    for (const l of clean) {
+      if (l.inventoryItemId) {
+        const inv = await client.query("SELECT * FROM inventory_items WHERE id=$1 AND hospital_id=$2 AND archived_at IS NULL FOR UPDATE", [l.inventoryItemId, hid]);
+        if (!inv.rows.length) return fail(404, "A medicine in this bill was not found in stock. Refresh and try again.");
+        const row = inv.rows[0];
+        const packSize = Number(row.pack_size) || 1;
+        const qty = l.qty;
+        if (!(qty > 0)) return fail(400, "Invalid quantity for " + row.name);
+        if (isWholePack(row) && qty % packSize !== 0) {
+          return fail(400, row.name + " is dispensed in whole " + (row.pack_unit || "bottle") + "s only. Enter a whole number of " + (row.pack_unit || "bottle") + "s.");
+        }
+        if (Math.round(Number(row.quantity) * packSize) < qty) {
+          return fail(409, "Not enough stock for " + row.name + ": available " + Math.round(Number(row.quantity) * packSize) + ", needed " + qty);
+        }
+        const units = Math.round((qty / packSize) * 1000) / 1000;
+        const usedBatches = await takeFromBatches(client, row.id, qty);
+        await client.query("UPDATE inventory_items SET quantity=GREATEST(quantity-$1,0), updated_at=now() WHERE id=$2", [units, row.id]);
+        await client.query(
+          "INSERT INTO inventory_transactions (id, hospital_id, item_id, type, quantity, reason, created_by) VALUES ($1,$2,$3,'out',$4,$5,$6)",
+          ["invtx_" + randomBytes(5).toString("hex"), hid, row.id, units,
+           "Walk-in sale: dispensed " + qty + " to " + customer + " (Bill " + billNo + ")", req.user.pharmacyStaffId || req.user.id || null]);
+        const amount = r2(qty * l.up);
+        subtotal += amount; tabletsSold += qty;
+        dispensed.push({ index: items.length, name: row.name, inventoryItemId: row.id, inventoryName: row.name,
+                         tablets: qty, suggested: qty, reduced: false, reason: null, units, batches: usedBatches, unitPrice: l.up, amount });
+        items.push({ name: row.name, dosage: "", duration: "", instructions: "", quantity: qty });
+      } else {
+        const amount = r2(l.qty * l.up);
+        subtotal += amount;
+        manual.push({ name: l.name, quantity: l.qty, unitPrice: l.up, amount });
+        items.push({ name: l.name, dosage: "", duration: "", instructions: "" });
+      }
+    }
+    subtotal = r2(subtotal);
+    const discountAmount = r2(subtotal * discPct / 100);
+    const total = r2(subtotal - discountAmount);
+
+    const parts = ["Walk-in sale (" + source + ")"];
+    if (phone) parts.push("Phone: " + phone);
+    if (doctor) parts.push("Prescribed by: " + doctor);
+    if (discPct > 0) parts.push("Discount " + discPct + "%");
+    if (note) parts.push(note);
+    const id = "rx_" + randomBytes(6).toString("hex");
+    const ins = await client.query(
+      `INSERT INTO prescriptions
+         (id, booking_id, doctor_id, doctor_name, patient_id, patient_name, hospital_id, hospital_name, items, notes,
+          status, packed_by, packed_at, ready_at, handed_over_at, dispensed_items, manual_items,
+          bill_amount, tablets_sold, ip_billed, payment_mode, bill_no, patient_type)
+       VALUES ($1,NULL,NULL,$2,NULL,$3,$4,$5,$6,$7,'handed_over',$8,now(),now(),now(),$9,$10,$11,$12,false,$13,$14,'OP')
+       RETURNING id, bill_no`,
+      [id, doctor || source, customer, hid, hosp.rows[0].name || "", JSON.stringify(items), parts.join(" | "),
+       req.user.pharmacyStaffId || null, JSON.stringify(dispensed), manual.length ? JSON.stringify(manual) : null,
+       total, tabletsSold, payMode, billNo]);
+    await client.query("COMMIT"); began = false;
+
+    try { broadcast("hospital_" + hid, { type: "pharmacy_update", status: "handed_over" }); } catch (_) {}
+    res.json({ id: ins.rows[0].id, billNo: ins.rows[0].bill_no, subtotal, discountAmount, total });
+  } catch (err) {
+    if (began) { try { await client.query("ROLLBACK"); } catch (_) {} }
+    res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+router.get("/walk-in-bills", requirePharmacyOrAdmin, async (req, res) => {
+  try {
+    const hid = req.user.role === "pharmacy" ? req.user.hospitalId : req.query.hospitalId;
+    if (!hid) return res.status(400).json({ error: "hospitalId required" });
+    const { rows } = await pool.query(
+      "SELECT id, bill_no, patient_name, bill_amount, payment_mode, handed_over_at, notes FROM prescriptions " +
+      "WHERE hospital_id=$1 AND patient_id IS NULL AND COALESCE(notes,'') LIKE 'Walk-in sale%' " +
+      "ORDER BY handed_over_at DESC NULLS LAST LIMIT 30", [hid]);
+    res.set("Cache-Control", "no-store");
+    res.json(rows.map(r => ({ id: r.id, billNo: r.bill_no, customerName: r.patient_name, total: Number(r.bill_amount) || 0,
+                              paymentMode: r.payment_mode || null, at: r.handed_over_at, notes: r.notes || "" })));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 router.get("/medicines", requireAuth, async (req, res) => {
   try {
     const q = String(req.query.q || "").trim().toLowerCase();
