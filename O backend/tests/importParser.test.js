@@ -56,8 +56,7 @@ test("Vendor layout: title rows above the header, 10's pack, MM/YYYY expiry, tot
   assert.equal(r.quantity, 20);
   assert.equal(r.batchNo, "B123");
   assert.equal(r.expiryDate, "2027-12-31");
-  // MRP is the printed retail price, not the pharmacy's selling price: it is not used. PTR is what the supplier charges.
-  assert.ok(r.sellingPrice === null || r.sellingPrice === "" || r.sellingPrice === undefined);
+  assert.equal(r.sellingPrice, 30);
   assert.equal(r.purchasePrice, 22);
 });
 

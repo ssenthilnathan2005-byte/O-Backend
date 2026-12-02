@@ -4,14 +4,12 @@ const multer = require("multer");
 const { pool } = require("../db/init");
 const { requireAuth } = require("../middleware/auth");
 const { broadcast } = require("../services/ws");
-const respCache = require("../utils/respCache");
 const { randomBytes } = require("crypto");
 const { ready: batchesReady, addBatch } = require("../services/batches");
 const { STD_CATEGORIES } = require("../services/importParser");
 const { parseImport } = require("../services/universalImport");
 const { parsePdfImport } = require("../services/pdfImport");
-const { applyGst, lookup: gstLookup } = require("../services/gstRules");
-const gstAudit = require("../services/gstAudit");
+const { applyGst } = require("../services/gstRules");
 const withGst = o => { if (o && Array.isArray(o.rows)) o.rows.forEach(r => { try { applyGst(r); } catch (e) { /* keep the row as parsed */ } }); return o; };
 const { parseImageImport } = require("../services/imageImport");
 const { evaluateRow, categoryLabels, exactKey, looseKey } = require("../services/packaging");
@@ -26,7 +24,6 @@ const ready = pool.query(
   "created_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
   .then(() => pool.query("CREATE INDEX IF NOT EXISTS idx_pharm_imports_inv ON pharmacy_imports(hospital_id, invoice_no)"))
   .then(() => pool.query("ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS hsn_code TEXT"))
-  .then(() => pool.query("ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS brand_name TEXT"))
   .catch(e => console.warn("[pharmacy_import] migration:", e.message));
 
 const istToday = () => new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
@@ -112,8 +109,6 @@ async function findDuplicate(db, hid, invoiceNo, supplier) {
   return r.rows[0] || null;
 }
 
-// Brand name from the invoice: optional, blank when the invoice has none.
-const cleanBrand = v => { const t = String(v == null ? "" : v).replace(/\s+/g, " ").trim(); return t && t.length <= 100 && !/[<>]/.test(t) ? t : null; };
 const cleanHsn = v => { const t = String(v == null ? "" : v).trim().replace(/\.0+$/, "").replace(/[\s.\-]/g, ""); return /^[0-9]{4,8}$/.test(t) ? t : null; };
 function hsnCheck(r, ex) {
   const typed = String(r.hsn == null ? "" : r.hsn).trim();
@@ -164,7 +159,6 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
   const gst = gstRaw !== null && gstRaw >= 0 && gstRaw <= 100 ? gstRaw : null;
   const hsnNew = cleanHsn(r.hsn);
   const hsnReplace = r.hsnReplace === true;
-  const brand = cleanBrand(r.brandName);
 
   await client.query("BEGIN");
   const cur = await client.query(
@@ -196,18 +190,11 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
     const newQty = Math.round(((onHand + R.tablets) / pack) * 1000000) / 1000000;
     await client.query(
       "UPDATE inventory_items SET quantity=$1, batch_no=COALESCE($2,batch_no), expiry_date=COALESCE($3::date,expiry_date), " +
-      "selling_price=CASE WHEN COALESCE(selling_price,0)=0 THEN COALESCE($4,selling_price) ELSE selling_price END, purchase_price=COALESCE($5,purchase_price), supplier=COALESCE($6,supplier), " +
+      "selling_price=COALESCE($4,selling_price), purchase_price=COALESCE($5,purchase_price), supplier=COALESCE($6,supplier), " +
       "med_category=COALESCE($7,med_category), gst_percent=COALESCE($8,gst_percent), strips_per_box=COALESCE(strips_per_box,$9), " +
-      "pack_unit=COALESCE(pack_unit,$10), hsn_code=CASE WHEN $13::text IS NULL THEN hsn_code WHEN hsn_code IS NULL OR hsn_code='' THEN $13::text WHEN $14::boolean THEN $13::text ELSE hsn_code END, brand_name=CASE WHEN $15::text IS NULL THEN brand_name WHEN brand_name IS NULL OR brand_name='' THEN $15::text ELSE brand_name END, updated_at=now() WHERE id=$11 AND hospital_id=$12",
-      [newQty, batchNo, expiry, R.sellingPerPack, R.purchasePerPack, supplier, medCat, gst, R.packsPerBox, R.packWord, row.id, req.hid, hsnNew, hsnReplace, brand]);
+      "pack_unit=COALESCE(pack_unit,$10), hsn_code=CASE WHEN $13::text IS NULL THEN hsn_code WHEN hsn_code IS NULL OR hsn_code='' THEN $13::text WHEN $14::boolean THEN $13::text ELSE hsn_code END, updated_at=now() WHERE id=$11 AND hospital_id=$12",
+      [newQty, batchNo, expiry, R.sellingPerPack, R.purchasePerPack, supplier, medCat, gst, R.packsPerBox, R.packWord, row.id, req.hid, hsnNew, hsnReplace]);
     await addBatch(client, row.id, req.hid, batchNo, expiry, R.tablets, supplier);
-    const oldGst = row.gst_percent == null ? null : Number(row.gst_percent);
-    if (gst !== null && gst !== oldGst) {
-      const effHsn = (row.hsn_code && !hsnReplace) ? row.hsn_code : (hsnNew || row.hsn_code);
-      const rl = gstLookup(effHsn);
-      await gstAudit.record(client, req, { itemId: row.id, itemName: row.name, hsn: effHsn, oldRate: oldGst, newRate: gst, suggested: rl.rate, status: rl.status,
-        source: "import", reason: "Supplier invoice" + (invoiceNo ? " " + invoiceNo : "") }, { strict: false, inTx: true });
-    }
     await client.query(
       "INSERT INTO inventory_transactions (id, hospital_id, item_id, type, quantity, reason, created_by) VALUES ($1,$2,$3,'in',$4,$5,$6)",
       ["invtx_" + randomBytes(5).toString("hex"), req.hid, row.id, Math.round((R.tablets / pack) * 1000) / 1000, note, by]);
@@ -217,15 +204,10 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
 
   const id = "inv_" + randomBytes(5).toString("hex");
   await client.query(
-    "INSERT INTO inventory_items (id, hospital_id, name, category, unit, quantity, min_quantity, purchase_price, supplier, pack_size, batch_no, expiry_date, selling_price, med_category, gst_percent, strips_per_box, pack_unit, hsn_code, brand_name) " +
-    "VALUES ($1,$2,$3,'medicines','tablets',$4,5,$5,$6,$7,$8,$9::date,$10,$11,$12,$13,$14,$15,$16)",
-    [id, req.hid, name, R.tablets / pack, R.purchasePerPack, supplier, pack, batchNo, expiry, R.sellingPerPack, medCat, gst, R.packsPerBox, R.packWord, hsnNew, brand]);
+    "INSERT INTO inventory_items (id, hospital_id, name, category, unit, quantity, min_quantity, purchase_price, supplier, pack_size, batch_no, expiry_date, selling_price, med_category, gst_percent, strips_per_box, pack_unit, hsn_code) " +
+    "VALUES ($1,$2,$3,'medicines','tablets',$4,5,$5,$6,$7,$8,$9::date,$10,$11,$12,$13,$14,$15)",
+    [id, req.hid, name, R.tablets / pack, R.purchasePerPack, supplier, pack, batchNo, expiry, R.sellingPerPack, medCat, gst, R.packsPerBox, R.packWord, hsnNew]);
   await addBatch(client, id, req.hid, batchNo, expiry, R.tablets, supplier);
-  if (gst !== null) {
-    const rl = gstLookup(hsnNew);
-    await gstAudit.record(client, req, { itemId: id, itemName: name, hsn: hsnNew, oldRate: null, newRate: gst, suggested: rl.rate, status: rl.status,
-      source: "import", reason: "New medicine from supplier invoice" + (invoiceNo ? " " + invoiceNo : "") }, { strict: false, inTx: true });
-  }
   await client.query(
     "INSERT INTO inventory_transactions (id, hospital_id, item_id, type, quantity, reason, created_by) VALUES ($1,$2,$3,'in',$4,$5,$6)",
     ["invtx_" + randomBytes(5).toString("hex"), req.hid, id, R.tablets / pack, note, by]);
@@ -276,9 +258,6 @@ router.post("/commit", guard, async (req, res) => {
           out.skipped.length + out.errors.length, req.user.pharmacyStaffId || req.user.id || null]);
     } catch (e) { console.warn("[pharmacy_import] log:", e.message); }
   }
-  // The inventory list is cached for a few minutes. This route is not behind that cache, so clear it here,
-  // otherwise the list keeps showing the old stock (even "No medicines found") right after an import.
-  try { respCache.clearAll(); } catch (_) {}
   try { broadcast("hospital_" + req.hid, { type: "pharmacy_update", status: "stock" }); } catch (_) {}
   res.json(out);
 });
