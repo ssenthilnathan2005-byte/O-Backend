@@ -50,7 +50,7 @@ function readFields(b) {
 const roleText = r => { const lt = emp.loginTypeOfRole(r); return lt ? emp.HR_ROLE[lt] : String(r).trim().toLowerCase().replace(/\s+/g, "_"); };
 const isFalse = v => v === false || v === "false" || v === 0 || v === "0";
 
-const LOGIN_TABLE = { doctor: "doctors", nurse: "nurses", front_office: "front_office_staff", pharmacy: "pharmacy_staff", lab: "hospital_lab_staff" };
+const LOGIN_TABLE = { doctor: "doctors", nurse: "nurses", front_office: "front_office_staff", pharmacy: "pharmacy_staff", lab: "hospital_lab_staff", insurance_desk: "insurance_desk_staff" };
 
 async function loadStaff(req, id, client) {
   const hid = hidOf(req);
@@ -61,13 +61,14 @@ async function loadStaff(req, id, client) {
 }
 async function fullRow(id) {
   const { rows } = await pool.query(
-    `SELECT hs.*, COALESCE(d.code, n.nurse_code, f.code, p.code, l.code) AS login_code, m.name AS reporting_manager_name
+    `SELECT hs.*, COALESCE(d.code, n.nurse_code, f.code, p.code, l.code, ids.code) AS login_code, m.name AS reporting_manager_name
        FROM hospital_staff hs
        LEFT JOIN doctors d ON hs.login_type='doctor' AND d.id=hs.login_id
        LEFT JOIN nurses n ON hs.login_type='nurse' AND n.id=hs.login_id
        LEFT JOIN front_office_staff f ON hs.login_type='front_office' AND f.id=hs.login_id
        LEFT JOIN pharmacy_staff p ON hs.login_type='pharmacy' AND p.id=hs.login_id
        LEFT JOIN hospital_lab_staff l ON hs.login_type='lab' AND l.id=hs.login_id
+       LEFT JOIN insurance_desk_staff ids ON hs.login_type='insurance_desk' AND ids.id=hs.login_id
        LEFT JOIN hospital_staff m ON m.id=hs.reporting_manager_id
       WHERE hs.id=$1`, [id]);
   return rows[0] || null;
@@ -86,7 +87,7 @@ router.post("/", requireAuth, adminOnly, async (req, res) => {
     f.name = clean(b.name) || "Unnamed employee";
     const roleIn = clean(b.role);
     const wantLogin = b.createLogin === true || b.createLogin === "true";
-    if (wantLogin && !emp.loginTypeOfRole(roleIn)) return res.status(400).json({ error: "Choose a role (Doctor, Nurse, Front Office, Pharmacist or Lab Technician) to create a login." });
+    if (wantLogin && !emp.loginTypeOfRole(roleIn)) return res.status(400).json({ error: "Choose a role (Doctor, Nurse, Front Office, Pharmacist, Lab Technician or Insurance Desk) to create a login." });
     const dup = await emp.duplicateMessage(hid, { phone: f.phone, email: f.email, employeeId: f.employee_id });
     if (dup) return res.status(409).json({ error: dup });
 
@@ -159,7 +160,7 @@ router.patch("/:id", requireAuth, adminOnly, async (req, res) => {
     if (row.login_id && T && (f.name !== undefined || "phone" in f)) {
       const sets = [], vals = [];
       if (f.name !== undefined) { vals.push(f.name); sets.push("name=$" + vals.length); }
-      if ("phone" in f) { vals.push(f.phone == null ? (row.login_type === "lab" ? null : "") : f.phone); sets.push("phone=$" + vals.length); }
+      if ("phone" in f) { vals.push(f.phone == null ? (row.login_type === "lab" || row.login_type === "insurance_desk" ? null : "") : f.phone); sets.push("phone=$" + vals.length); }
       vals.push(row.login_id);
       await client.query(`UPDATE ${T} SET ${sets.join(",")} WHERE id=$${vals.length}`, vals);
     }

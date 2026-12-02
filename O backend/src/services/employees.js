@@ -16,10 +16,11 @@ const ROLE_TO_LOGIN = {
   front_office: "front_office", receptionist: "front_office", front_desk: "front_office", frontoffice: "front_office", fo: "front_office",
   pharmacy: "pharmacy", pharmacist: "pharmacy",
   lab: "lab", lab_technician: "lab", lab_staff: "lab", lab_technologist: "lab",
+  insurance_desk: "insurance_desk", insurance: "insurance_desk", insurance_staff: "insurance_desk", insurance_executive: "insurance_desk",
 };
 // login family -> role text written to hospital_staff (same values the existing triggers use)
-const HR_ROLE = { doctor: "doctor", nurse: "nurse", front_office: "receptionist", pharmacy: "pharmacist", lab: "lab_technician" };
-const DEFAULT_DEPT = { doctor: null, nurse: "Nursing", front_office: "Front Office", pharmacy: "Pharmacy", lab: "Laboratory" };
+const HR_ROLE = { doctor: "doctor", nurse: "nurse", front_office: "receptionist", pharmacy: "pharmacist", lab: "lab_technician", insurance_desk: "insurance_desk" };
+const DEFAULT_DEPT = { doctor: null, nurse: "Nursing", front_office: "Front Office", pharmacy: "Pharmacy", lab: "Laboratory", insurance_desk: "Insurance Desk" };
 const NEEDS_PHONE = { nurse: "Nurse", front_office: "Front Office", pharmacy: "Pharmacist" };
 
 const loginTypeOfRole = role => ROLE_TO_LOGIN[String(role || "").trim().toLowerCase().replace(/[\s-]+/g, "_")] || null;
@@ -45,7 +46,7 @@ const rid = (p) => p + crypto.randomBytes(8).toString("hex");
 async function createLoginForStaff(client, staff, opts) {
   opts = opts || {};
   const loginType = loginTypeOfRole(opts.role || staff.role);
-  if (!loginType) { const e = new Error("Choose a role (Doctor, Nurse, Front Office, Pharmacist or Lab Technician) to create a login."); e.status = 400; throw e; }
+  if (!loginType) { const e = new Error("Choose a role (Doctor, Nurse, Front Office, Pharmacist, Lab Technician or Insurance Desk) to create a login."); e.status = 400; throw e; }
   if (staff.login_id) { const e = new Error("This employee already has a login."); e.status = 409; throw e; }
   const hid = staff.hospital_id;
   const name = String(staff.name || "").trim() || "Employee";
@@ -76,6 +77,9 @@ async function createLoginForStaff(client, staff, opts) {
       } else if (loginType === "pharmacy") {
         loginId = rid("ps_");
         await client.query("INSERT INTO pharmacy_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,1)", [loginId, hid, code, name, phone, hash]);
+      } else if (loginType === "insurance_desk") {
+        loginId = rid("ids_");
+        await client.query("INSERT INTO insurance_desk_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,1)", [loginId, hid, code, name, phone || null, hash]);
       } else if (loginType === "lab") {
         loginId = rid("hls_");
         await client.query("INSERT INTO hospital_lab_staff (id, hospital_id, code, name, phone, password) VALUES ($1,$2,$3,$4,$5,$6)", [loginId, hid, code, name, phone || null, hash]);

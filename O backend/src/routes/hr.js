@@ -54,7 +54,7 @@ router.get("/", requireAuth, requirePerm("hr"), async (req, res) => {
     const hospitalId = req.user.role === "admin" ? req.query.hospitalId : req.user.hospitalId;
     if (!hospitalId) return res.status(400).json({ error: "hospitalId required" });
     const { rows } = await pool.query(
-      `SELECT hs.*, COALESCE(d.code, n.nurse_code, f.code, p.code, l.code) AS login_code, COALESCE(NULLIF(d.phone,''), NULLIF(n.phone,''), NULLIF(f.phone,''), NULLIF(p.phone,''), NULLIF(l.phone,'')) AS login_phone FROM hospital_staff hs LEFT JOIN doctors d ON hs.login_type='doctor' AND d.id=hs.login_id LEFT JOIN nurses n ON hs.login_type='nurse' AND n.id=hs.login_id LEFT JOIN front_office_staff f ON hs.login_type='front_office' AND f.id=hs.login_id LEFT JOIN pharmacy_staff p ON hs.login_type='pharmacy' AND p.id=hs.login_id LEFT JOIN hospital_lab_staff l ON hs.login_type='lab' AND l.id=hs.login_id WHERE hs.hospital_id=$1 AND hs.removed_at IS NULL AND COALESCE(d.code, n.nurse_code, f.code, p.code, l.code, '') NOT LIKE '%~%' ORDER BY hs.role, hs.name ASC`,
+      `SELECT hs.*, COALESCE(d.code, n.nurse_code, f.code, p.code, l.code, ids.code) AS login_code, COALESCE(NULLIF(d.phone,''), NULLIF(n.phone,''), NULLIF(f.phone,''), NULLIF(p.phone,''), NULLIF(l.phone,''), NULLIF(ids.phone,'')) AS login_phone FROM hospital_staff hs LEFT JOIN doctors d ON hs.login_type='doctor' AND d.id=hs.login_id LEFT JOIN nurses n ON hs.login_type='nurse' AND n.id=hs.login_id LEFT JOIN front_office_staff f ON hs.login_type='front_office' AND f.id=hs.login_id LEFT JOIN pharmacy_staff p ON hs.login_type='pharmacy' AND p.id=hs.login_id LEFT JOIN hospital_lab_staff l ON hs.login_type='lab' AND l.id=hs.login_id LEFT JOIN insurance_desk_staff ids ON hs.login_type='insurance_desk' AND ids.id=hs.login_id WHERE hs.hospital_id=$1 AND hs.removed_at IS NULL AND COALESCE(d.code, n.nurse_code, f.code, p.code, l.code, ids.code, '') NOT LIKE '%~%' ORDER BY hs.role, hs.name ASC`,
       [hospitalId]
     );
     rows.forEach(r => { if (r.login_phone) r.phone = r.login_phone; });
@@ -276,6 +276,7 @@ const LOGIN_TABLES = {
   front_office: ["front_office_staff", "code"], front_desk: ["front_office_staff", "code"], frontoffice: ["front_office_staff", "code"], fo: ["front_office_staff", "code"],
   pharmacy: ["pharmacy_staff", "code"], pharmacist: ["pharmacy_staff", "code"],
   lab: ["hospital_lab_staff", "code"], lab_staff: ["hospital_lab_staff", "code"], lab_technician: ["hospital_lab_staff", "code"],
+  insurance_desk: ["insurance_desk_staff", "code"], insurance: ["insurance_desk_staff", "code"],
 };
 const HR_EVENTS_SQL = "CREATE TABLE IF NOT EXISTS hr_events (id TEXT PRIMARY KEY, hospital_id TEXT NOT NULL, staff_id TEXT, login_type TEXT, login_code TEXT, event TEXT NOT NULL, event_date TEXT, reason TEXT, snapshot JSONB, actor TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())";
 pool.query("CREATE TABLE IF NOT EXISTS hr_salary_paid (staff_id TEXT NOT NULL, month TEXT NOT NULL, hospital_id TEXT NOT NULL, paid_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (staff_id, month))").catch(e => console.warn("[hr] salary table:", e.message));
