@@ -125,4 +125,11 @@ function applyGst(row) {
   return row;
 }
 
-module.exports = { lookup, predictGst, applyGst, fromInclusive, splitGst, supplyType, stateOf, hsnDigits, RULES, AMBIGUOUS };
+// A blank GST % is filled from the HSN rule only when the rule is clear (status ok). A value that is already there is never replaced.
+function fillGst(gst, hsn) {
+  if (gst !== null && gst !== undefined && gst !== "") return { gst, filled: false, rule: null };
+  const rule = lookup(hsn);
+  return rule.status === "ok" && rule.rate !== null ? { gst: rule.rate, filled: true, rule } : { gst: null, filled: false, rule };
+}
+
+module.exports = { lookup, predictGst, applyGst, fillGst, fromInclusive, splitGst, supplyType, stateOf, hsnDigits, RULES, AMBIGUOUS };

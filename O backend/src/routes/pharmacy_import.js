@@ -10,7 +10,7 @@ const { ready: batchesReady, addBatch } = require("../services/batches");
 const { STD_CATEGORIES } = require("../services/importParser");
 const { parseImport } = require("../services/universalImport");
 const { parsePdfImport } = require("../services/pdfImport");
-const { applyGst, lookup: gstLookup } = require("../services/gstRules");
+const { applyGst, lookup: gstLookup, fillGst } = require("../services/gstRules");
 const gstAudit = require("../services/gstAudit");
 const withGst = o => { if (o && Array.isArray(o.rows)) o.rows.forEach(r => { try { applyGst(r); } catch (e) { /* keep the row as parsed */ } }); return o; };
 const { parseImageImport } = require("../services/imageImport");
@@ -161,7 +161,7 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
   const supplier = String(r.supplier || "").trim() || defSupplier || null;
   const by = req.user.pharmacyStaffId || req.user.id || null;
   const gstRaw = numOrNull(r.gstPercent);
-  const gst = gstRaw !== null && gstRaw >= 0 && gstRaw <= 100 ? gstRaw : null;
+  let gst = gstRaw !== null && gstRaw >= 0 && gstRaw <= 100 ? gstRaw : null;
   const hsnNew = cleanHsn(r.hsn);
   const hsnReplace = r.hsnReplace === true;
   const brand = cleanBrand(r.brandName);
@@ -171,6 +171,15 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
     "SELECT * FROM inventory_items WHERE hospital_id=$1 AND category='medicines' AND archived_at IS NULL " +
     "AND lower(regexp_replace(name,'\\s+','','g')) = lower(regexp_replace($2,'\\s+','','g')) FOR UPDATE", [req.hid, name]);
   const row = cur.rows[0] || null;
+
+  // A medicine saved with an HSN code but no GST %: fill the GST % from the HSN rule when the rule is clear.
+  // Unclear HSN codes (ambiguous, unknown, invalid) are left blank for manual entry. A GST % that is already saved is not touched.
+  let gstAuto = false;
+  if (gst === null && !(row && row.gst_percent != null)) {
+    const hsnEff = row ? ((row.hsn_code && !hsnReplace) ? row.hsn_code : (hsnNew || row.hsn_code)) : hsnNew;
+    const f = fillGst(null, hsnEff);
+    if (f.filled) { gst = f.gst; gstAuto = true; }
+  }
 
   const ev = evaluateRow(r, row, today, { allowNoBatchExpiry: r.allowNoBatchExpiry === true });
   if (ev.status === "held" || ev.status === "blocked") {
@@ -206,7 +215,7 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
       const effHsn = (row.hsn_code && !hsnReplace) ? row.hsn_code : (hsnNew || row.hsn_code);
       const rl = gstLookup(effHsn);
       await gstAudit.record(client, req, { itemId: row.id, itemName: row.name, hsn: effHsn, oldRate: oldGst, newRate: gst, suggested: rl.rate, status: rl.status,
-        source: "import", reason: "Supplier invoice" + (invoiceNo ? " " + invoiceNo : "") }, { strict: false, inTx: true });
+        source: gstAuto ? "auto" : "import", reason: gstAuto ? "Filled from the HSN rule at import" : "Supplier invoice" + (invoiceNo ? " " + invoiceNo : "") }, { strict: false, inTx: true });
     }
     await client.query(
       "INSERT INTO inventory_transactions (id, hospital_id, item_id, type, quantity, reason, created_by) VALUES ($1,$2,$3,'in',$4,$5,$6)",
@@ -224,7 +233,7 @@ async function importRow(client, req, r, defSupplier, invoiceNo, today) {
   if (gst !== null) {
     const rl = gstLookup(hsnNew);
     await gstAudit.record(client, req, { itemId: id, itemName: name, hsn: hsnNew, oldRate: null, newRate: gst, suggested: rl.rate, status: rl.status,
-      source: "import", reason: "New medicine from supplier invoice" + (invoiceNo ? " " + invoiceNo : "") }, { strict: false, inTx: true });
+      source: gstAuto ? "auto" : "import", reason: gstAuto ? "Filled from the HSN rule at import" : "New medicine from supplier invoice" + (invoiceNo ? " " + invoiceNo : "") }, { strict: false, inTx: true });
   }
   await client.query(
     "INSERT INTO inventory_transactions (id, hospital_id, item_id, type, quantity, reason, created_by) VALUES ($1,$2,$3,'in',$4,$5,$6)",

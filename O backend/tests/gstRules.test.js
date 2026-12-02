@@ -60,3 +60,14 @@ test("invoice import: stated GST differing from the rule is kept but flagged", (
   assert.equal(r.gstPercent, "18"); assert.ok(/differs from the current rule/.test(r.warnings[0]));
   assert.equal(g.applyGst({ hsn: "30049099", gstPercent: "5", warnings: [] }).warnings.length, 0);
 });
+
+test("fillGst: a blank GST with a clear HSN is filled from the rule", () => {
+  const f = g.fillGst(null, "30049099"); assert.equal(f.filled, true); assert.equal(f.gst, 5);
+});
+test("fillGst: an unclear HSN (ambiguous, not in table, missing) is never guessed", () => {
+  for (const h of ["30024990", "3005", "90189099", "", null, "ABC"]) { const f = g.fillGst(null, h); assert.equal(f.filled, false); assert.equal(f.gst, null); }
+});
+test("fillGst: a GST that is already there is never replaced", () => {
+  const f = g.fillGst(18, "30049099"); assert.equal(f.filled, false); assert.equal(f.gst, 18);
+  assert.equal(g.fillGst(0, "30049099").gst, 0);
+});
