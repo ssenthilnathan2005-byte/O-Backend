@@ -12,17 +12,17 @@ const { issueCode } = require("../services/loginCodes");
 const SECRET = require("../utils/secrets").JWT_SECRET;
 const EXPIRES = process.env.JWT_EXPIRES_IN || "7d";
 const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const PW_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
 
-function pick(chars, n) {
-  let out = "";
-  for (let i = 0; i < n; i++) out += chars[crypto.randomInt(chars.length)];
-  return out;
-}
 function sign(p) { return jwt.sign(p, SECRET, { expiresIn: EXPIRES }); }
 function hospitalOf(req) {
   if (req.user.role === "hospital_admin") return req.user.hospitalId;
   return (req.body && req.body.hospitalId) || req.query.hospitalId || null;
+}
+// Admin-typed passwords: same 8-character minimum the nurse login already uses. 72 is bcrypt's limit.
+function passwordError(pw) {
+  if (pw.length < 8) return "Password must be at least 8 characters";
+  if (pw.length > 72) return "Password must be at most 72 characters";
+  return null;
 }
 
 const adminRouter = express.Router();
@@ -46,12 +46,14 @@ adminRouter.post("/", async (req, res) => {
     const hospitalId = hospitalOf(req);
     const name = String((req.body && req.body.name) || "").trim();
     const phone = String((req.body && req.body.phone) || "").trim();
+    const password = String((req.body && req.body.password) || "");
     if (!hospitalId) return res.status(400).json({ error: "hospitalId required" });
     if (!name || !phone) return res.status(400).json({ error: "Name and contact number are required" });
     if (!/^[0-9+\-\s]{7,15}$/.test(phone)) return res.status(400).json({ error: "Enter a valid contact number" });
+    const bad = passwordError(password);
+    if (bad) return res.status(400).json({ error: bad });
 
-    const tempPassword = pick(PW_CHARS, 10);
-    const hash = await bcrypt.hash(tempPassword, 10);
+    const hash = await bcrypt.hash(password, 10);
     const id = "nu_" + crypto.randomBytes(8).toString("hex");
     for (let attempt = 0; attempt < 5; attempt++) {
       const code = await issueCode(hospitalId, "nurse");
@@ -60,8 +62,8 @@ adminRouter.post("/", async (req, res) => {
           "INSERT INTO nurses (id, hospital_id, nurse_code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,0) RETURNING id, nurse_code, name, phone, is_active, first_login, created_at",
           [id, hospitalId, code, name, phone, hash]
         );
-        await syncPassword({ type: "nurse", id: id, hospitalId: hospitalId, plain: tempPassword, action: "create", actorId: req.user && req.user.id });
-        return res.status(201).json({ ...rows[0], tempPassword });
+        await syncPassword({ type: "nurse", id: id, hospitalId: hospitalId, plain: password, action: "create", actorId: req.user && req.user.id });
+        return res.status(201).json(rows[0]);
       } catch (e) {
         if (e.code === "23505") continue;
         throw e;
@@ -72,18 +74,20 @@ adminRouter.post("/", async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-adminRouter.post("/:id/reset-password", async (req, res) => {
+adminRouter.post("/:id/change-password", async (req, res) => {
   try {
-    const tempPassword = pick(PW_CHARS, 10);
-    const hash = await bcrypt.hash(tempPassword, 10);
+    const password = String((req.body && req.body.password) || "");
+    const bad = passwordError(password);
+    if (bad) return res.status(400).json({ error: bad });
+    const hash = await bcrypt.hash(password, 10);
     const params = [hash, req.params.id];
     let sql = "UPDATE nurses SET password=$1, first_login=0 WHERE id=$2 AND is_active=1";
     if (req.user.role === "hospital_admin") { sql += " AND hospital_id=$3"; params.push(req.user.hospitalId); }
     sql += " RETURNING id, nurse_code, name";
     const { rows } = await pool.query(sql, params);
     if (!rows.length) return res.status(404).json({ error: "Nurse not found" });
-    await syncPassword({ type: "nurse", id: rows[0].id, plain: tempPassword, action: "reset", actorId: req.user && req.user.id });
-    res.json({ ...rows[0], tempPassword });
+    await syncPassword({ type: "nurse", id: rows[0].id, plain: password, action: "change", actorId: req.user && req.user.id });
+    res.json(rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
