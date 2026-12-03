@@ -22,7 +22,19 @@ async function issueCode(hospitalId, role) {
   const letters = ROLES[role];
   if (!letters) throw new Error("Unknown login role: " + role);
   const h = (await pool.query("SELECT login_id FROM hospitals WHERE id=$1", [hospitalId])).rows[0];
-  const prefix = String((h && h.login_id) || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  let prefix = String((h && h.login_id) || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!prefix) {
+    // Basic plan hospitals have no hospital-admin login ID: the doctor is the main admin,
+    // so build the prefix from the hospital name and id. Premium behaviour is unchanged.
+    try {
+      const b = (await pool.query("SELECT name, plan FROM hospitals WHERE id=$1", [hospitalId])).rows[0];
+      if (b && String(b.plan || "").toLowerCase() === "basic") {
+        const n = String(b.name || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 3);
+        const i = String(hospitalId || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(-3);
+        prefix = (n + i) || "bh";
+      }
+    } catch (_) { /* fall through to the error below */ }
+  }
   if (!prefix) throw new Error("This hospital has no login ID set");
   for (let i = 0; i < 100; i++) {
     const n = (await pool.query(
