@@ -174,6 +174,15 @@ router.get("/:id", async (req, res) => {
 });
 
 // ── POST create doctor ────────────────────────────────────────────────────────
+// Basic hospitals: doctors are managed from the founder console. Premium hospitals manage their own.
+async function isBasicHospitalPlan(hospitalId) {
+  try {
+    const { rows } = await pool.query("SELECT plan FROM hospitals WHERE id=$1", [hospitalId]);
+    if (!rows[0]) return true;
+    return String(rows[0].plan || "premium").toLowerCase() === "basic";
+  } catch (_) { return true; }
+}
+
 router.post("/", requireAdminOrHospitalAdmin, async (req, res) => {
   try {
     const { name, specialty, hospitalId, phone = "", bio = "",
@@ -190,6 +199,8 @@ router.post("/", requireAdminOrHospitalAdmin, async (req, res) => {
 
     const { rows: hospitalRows } = await pool.query("SELECT id FROM hospitals WHERE id=$1", [hospitalId]);
     if (!hospitalRows[0]) return res.status(404).json({ error: "Hospital not found" });
+    if (req.user.role === "admin" && !(await isBasicHospitalPlan(hospitalId)))
+      return res.status(403).json({ error: "Premium hospital doctors are managed from the hospital's own admin login" });
 
     let feeVal = null;
     if (doctorFee !== undefined && doctorFee !== null && doctorFee !== "") {
@@ -256,6 +267,12 @@ router.patch("/:id", async (req, res, next) => {
 
     if (req.user.role === "hospital_admin" && req.user.hospitalId !== row.hospital_id)
       return res.status(403).json({ error: "You can only edit doctors in your own hospital" });
+
+    if (req.user.role === "admin") {
+      const _target = req.body && req.body.hospitalId;
+      if (!(await isBasicHospitalPlan(row.hospital_id)) || (_target !== undefined && _target !== null && !(await isBasicHospitalPlan(_target))))
+        return res.status(403).json({ error: "Premium hospital doctors are managed from the hospital's own admin login" });
+    }
 
     // While a break is active, the position patients see is controlled by Break Management.
     if (req.body && req.body.statusOverride !== undefined && req.body.statusOverride !== null &&
