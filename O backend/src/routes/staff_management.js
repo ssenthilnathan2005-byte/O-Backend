@@ -180,4 +180,37 @@ router.post("/:type/:id/change", async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// -- POST /:type/:id/login-id : main doctor changes a staff member's Login ID --
+router.post("/:type/:id/login-id", async (req, res) => {
+  try {
+    const { type, id } = req.params;
+    const t = TABLES[type];
+    if (!t) return res.status(400).json({ error: "Invalid account type" });
+    const loginId = String((req.body || {}).loginId || "").trim();
+    if (!/^[A-Za-z0-9._-]{3,30}$/.test(loginId)) {
+      return res.status(400).json({ error: "Login ID must be 3-30 characters: letters, numbers, dot, dash or underscore (no spaces)" });
+    }
+    if (!(await isLive(type, id, req.hid))) return res.status(404).json({ error: "This account no longer exists or is inactive" });
+    const cur = (await pool.query(`SELECT code FROM ${t.table} WHERE id=$1 AND hospital_id=$2`, [id, req.hid])).rows[0];
+    if (!cur) return res.status(404).json({ error: "User not found" });
+    if (cur.code === loginId) return res.json({ success: true, loginId });
+    // The new Login ID must not belong to anyone else (any staff type).
+    for (const tb of new Set(Object.values(TABLES).map(x => x.table))) {
+      let dup = null;
+      try {
+        dup = (await pool.query(`SELECT 1 FROM ${tb} WHERE LOWER(code)=LOWER($1) AND id::text <> $2::text LIMIT 1`, [loginId, String(id)])).rows[0];
+      } catch (e) { dup = null; }
+      if (dup) return res.status(409).json({ error: "This Login ID is already taken. Choose another." });
+    }
+    const r = await pool.query(`UPDATE ${t.table} SET code=$1 WHERE id=$2 AND hospital_id=$3`, [loginId, id, req.hid]);
+    if (!r.rowCount) return res.status(404).json({ error: "User not found" });
+    try { await audit(req, type, id, "login-id"); } catch (e) { console.error("[staff-management audit]", e.message); }
+    res.json({ success: true, loginId });
+  } catch (e) {
+    if (e.code === "23505") return res.status(409).json({ error: "This Login ID is already taken. Choose another." });
+    console.error("[staff-management login-id]", e.message);
+    res.status(500).json({ error: "Could not change the Login ID. Please try again." });
+  }
+});
+
 module.exports = router;
