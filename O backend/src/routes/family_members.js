@@ -87,24 +87,12 @@ router.get("/", async (req, res) => {
   }
 });
 
-router.post("/", async (req, res) => {
-  try {
-    await ensureTable();
-    const v = clean(req.body || {});
-    if (v.error) return res.status(400).json({ error: v.error });
-    if (v.relation.toLowerCase() === "self") return res.status(400).json({ error: "Invalid relation" });
-    const { rows: c } = await pool.query("SELECT COUNT(*) AS c FROM family_members WHERE user_id=$1", [req.user.id]);
-    if (Number(c[0].c) >= MAX_MEMBERS) return res.status(400).json({ error: "Invalid request: member limit reached" });
-    const id = newId();
-    const { rows } = await pool.query(
-      "INSERT INTO family_members (id, user_id, relation, name, year_of_birth, gender, blood_group) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
-      [id, req.user.id, v.relation, v.name, v.yob, v.gender, v.blood]
-    );
-    res.status(201).json(shape(rows[0]));
-  } catch (err) {
-    console.error("[family] add error:", err.message);
-    res.status(500).json({ error: "Failed to add family member" });
-  }
+router.post("/", (req, res) => {
+  // Family members are not added by hand any more. They appear when another account that
+  // shares this phone number is approved (phone-requests in patients.js, linkFamily).
+  return res.status(403).json({
+    error: "Family members are added when they register with your phone number and you approve the request.",
+  });
 });
 
 router.patch("/:id", async (req, res) => {
