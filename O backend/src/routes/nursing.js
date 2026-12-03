@@ -57,6 +57,10 @@ pool.query(`
     ADD COLUMN IF NOT EXISTS blood_glucose INTEGER,
     ADD COLUMN IF NOT EXISTS recorded_by_user_id TEXT,
     ADD COLUMN IF NOT EXISTS recorded_by_role TEXT
+`)).then(() => pool.query(`
+  ALTER TABLE hospital_nursing_vitals
+    ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS edited_by TEXT
 `)).catch(e => console.warn("[nursing] migration:", e.message));
 
 // ── Vitals ────────────────────────────────────────────────────────────────────
@@ -164,6 +168,8 @@ router.post("/vitals", requireAuth, requireAnyPerm("vitals", "beds_wards"), asyn
     const hospitalId = req.user.role === "admin" ? req.body.hospitalId : req.user.hospitalId;
     const { patientName, patientId, bedId, wardId, temperature, pulse, bpSystolic, bpDiastolic, spo2, respRate, weight, bloodGlucose, recordedBy } = req.body;
     if (!patientName) return res.status(400).json({ error: "patientName required" });
+    if ([temperature, pulse, bpSystolic, bpDiastolic, spo2, respRate, weight, bloodGlucose].every(isBlank))
+      return res.status(400).json({ error: "Please enter at least one vital value before saving." });
     const rangeError = checkVitalRanges(req.body);
     if (rangeError) return res.status(400).json({ error: rangeError });
     const recordedByUserId = String(req.user.code || req.user.nurseId || req.user.id || "") || null;
@@ -196,6 +202,27 @@ router.post("/vitals", requireAuth, requireAnyPerm("vitals", "beds_wards"), asyn
       } catch (auditErr) { console.warn("[nursing] ocr audit insert failed:", auditErr.message); }
     }
     res.status(201).json(rows[0]);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.put("/vitals/:id", requireAuth, requireAnyPerm("vitals", "beds_wards"), async (req, res) => {
+  try {
+    const hospitalId = req.user.role === "admin" ? req.body.hospitalId : req.user.hospitalId;
+    const { temperature, pulse, bpSystolic, bpDiastolic, spo2, respRate, weight, bloodGlucose } = req.body;
+    if ([temperature, pulse, bpSystolic, bpDiastolic, spo2, respRate, weight, bloodGlucose].every(isBlank))
+      return res.status(400).json({ error: "Please enter at least one vital value before saving." });
+    const rangeError = checkVitalRanges(req.body);
+    if (rangeError) return res.status(400).json({ error: rangeError });
+    const editedBy = req.user.role === "nurse" ? (req.user.name || req.body.recordedBy) : req.body.recordedBy;
+    const n = (v) => (isBlank(v) ? null : v);
+    const { rows } = await pool.query(
+      `UPDATE hospital_nursing_vitals
+          SET temperature=$3, pulse=$4, bp_systolic=$5, bp_diastolic=$6, spo2=$7, resp_rate=$8,
+              weight=$9, blood_glucose=$10, edited_at=now(), edited_by=$11
+        WHERE id=$1 AND hospital_id=$2 RETURNING *`,
+      [req.params.id, hospitalId, n(temperature), n(pulse), n(bpSystolic), n(bpDiastolic), n(spo2), n(respRate), n(weight), n(bloodGlucose), editedBy || null]);
+    if (!rows.length) return res.status(404).json({ error: "Vitals record not found" });
+    res.json(rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
