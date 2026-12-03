@@ -214,6 +214,7 @@ router.post("/", requireAdmin, async (req, res) => {
   try {
     const { name, area, address = "", phone = "", gradient = "from-slate-400 to-slate-600", loginId, plan } = req.body;
     if (!name || !area) return res.status(400).json({ error: "name and area are required" });
+    if (plan === "basic" && loginId) return res.status(400).json({ error: "Basic plan hospitals do not get a Hospital Admin login. Choose Premium to create one." });
 
     if (loginId) {
       const lid = String(loginId).trim();
@@ -288,6 +289,7 @@ router.post("/:id/reset-login", requireAdmin, async (req, res) => {
     const hospital = hospRows[0];
     if (!hospital) return res.status(404).json({ error: "Hospital not found" });
 
+    if (hospital.plan === "basic") return res.status(403).json({ error: "Basic plan hospitals do not get a Hospital Admin login. Switch the plan to Premium first." });
     const { newLoginId } = req.body;
     if (newLoginId) {
       const trimmed = String(newLoginId).trim();

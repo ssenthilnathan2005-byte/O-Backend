@@ -44,6 +44,25 @@ function doctorActiveCheck(req, res, next) {
   );
 }
 
+// Basic plan hospitals have no Hospital Admin login: block any admin token already issued.
+const _haPlan = new Map();
+function hospitalAdminPlanCheck(req, res, next) {
+  const u = req.user;
+  if (!u || u.role !== "hospital_admin" || !u.hospitalId) return next();
+  const deny = () => res.status(401).json({ error: "Hospital Admin login is not included in the Basic plan. Please upgrade to Premium.", code: "PLAN_UPGRADE_REQUIRED" });
+  const hit = _haPlan.get(u.hospitalId);
+  if (hit && Date.now() - hit.t < 15000) return hit.basic ? deny() : next();
+  const { pool } = require("../db/init");
+  pool.query("SELECT plan FROM hospitals WHERE id=$1", [u.hospitalId]).then(
+    (r) => {
+      const basic = !!r.rows[0] && r.rows[0].plan === "basic";
+      _haPlan.set(u.hospitalId, { basic, t: Date.now() });
+      return basic ? deny() : next();
+    },
+    (e) => { console.warn("[auth] plan check:", e.message); next(); }
+  );
+}
+
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
   const token  = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
@@ -60,12 +79,12 @@ function requireAuth(req, res, next) {
       if (r.rows.length) return res.status(401).json({ error: "Session ended. Please log in again." });
       req.user = decoded;
       req.tokenHash = tokenHash;
-      doctorActiveCheck(req, res, () => staffActiveCheck(req, res, next));
+      doctorActiveCheck(req, res, () => staffActiveCheck(req, res, () => hospitalAdminPlanCheck(req, res, next)));
     }).catch((e) => {
       console.warn("[auth] blacklist check failed:", e.message);
       req.user = decoded;
       req.tokenHash = tokenHash;
-      doctorActiveCheck(req, res, () => staffActiveCheck(req, res, next));
+      doctorActiveCheck(req, res, () => staffActiveCheck(req, res, () => hospitalAdminPlanCheck(req, res, next)));
     });
     return;
   } catch (err) {

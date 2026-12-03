@@ -932,6 +932,8 @@ router.post("/hospital/login", async (req, res) => {
     const hospital = hospRows[0];
     if (!hospital) return res.status(401).json({ error: "Invalid login ID" });
     if (!hospital.admin_user_id) return res.status(401).json({ error: "No admin account set up for this hospital" });
+    const _pl = await pool.query("SELECT plan FROM hospitals WHERE id=$1", [hospital.id]);
+    if (((_pl.rows[0] && _pl.rows[0].plan) || "premium") === "basic") return res.status(403).json({ error: "Hospital Admin login is not included in the Basic plan. Please upgrade to Premium.", code: "PLAN_UPGRADE_REQUIRED" });
 
     const { rows: userRows } = await pool.query("SELECT * FROM users WHERE id=$1", [hospital.admin_user_id]);
     const user = userRows[0];
@@ -963,6 +965,8 @@ router.post("/hospital/set-password", async (req, res) => {
     const { rows: hospRows } = await pool.query("SELECT id, name, admin_user_id, login_id FROM hospitals WHERE LOWER(login_id)=LOWER($1)", [String(loginId).trim()]);
     const hospital = hospRows[0];
     if (!hospital || !hospital.admin_user_id) return res.status(404).json({ error: "Hospital not found" });
+    const _pl = await pool.query("SELECT plan FROM hospitals WHERE id=$1", [hospital.id]);
+    if (((_pl.rows[0] && _pl.rows[0].plan) || "premium") === "basic") return res.status(403).json({ error: "Hospital Admin login is not included in the Basic plan. Please upgrade to Premium.", code: "PLAN_UPGRADE_REQUIRED" });
     const { rows: _fu_h } = await pool.query("SELECT first_login FROM users WHERE id=$1", [hospital.admin_user_id]);
     if (!_fu_h[0] || _fu_h[0].first_login !== 1) return res.status(403).json({ error: "Password already set. Please log in." });
 
