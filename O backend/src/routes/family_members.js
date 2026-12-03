@@ -95,25 +95,12 @@ router.post("/", (req, res) => {
   });
 });
 
-router.patch("/:id", async (req, res) => {
-  try {
-    await ensureTable();
-    const { rows: ex } = await pool.query("SELECT * FROM family_members WHERE id=$1 AND user_id=$2", [req.params.id, req.user.id]);
-    if (!ex[0]) return res.status(404).json({ error: "Family member not found" });
-    const body = { ...(req.body || {}) };
-    if (ex[0].relation === "Self") body.relation = "Self";
-    const v = clean(body);
-    if (v.error) return res.status(400).json({ error: v.error });
-    if (ex[0].relation !== "Self" && v.relation.toLowerCase() === "self") return res.status(400).json({ error: "Invalid relation" });
-    const { rows } = await pool.query(
-      "UPDATE family_members SET relation=$1, name=$2, year_of_birth=$3, gender=$4, blood_group=$5 WHERE id=$6 AND user_id=$7 RETURNING *",
-      [v.relation, v.name, v.yob, v.gender, v.blood, req.params.id, req.user.id]
-    );
-    res.json(shape(rows[0]));
-  } catch (err) {
-    console.error("[family] update error:", err.message);
-    res.status(500).json({ error: "Failed to update family member" });
-  }
+router.patch("/:id", (req, res) => {
+  // Details are never edited from another login. Each person edits their own profile;
+  // the Self row follows the profile automatically (patients.js).
+  return res.status(403).json({
+    error: "Each person edits their own details from their own login.",
+  });
 });
 
 router.delete("/:id", async (req, res) => {
