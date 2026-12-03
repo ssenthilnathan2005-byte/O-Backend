@@ -276,6 +276,7 @@ router.get("/stock", requirePharmacyOrAdmin, async (req, res) => {
 });
 
 // ── PATCH prescription status (deducts stock when packing) ───────────────────
+const roundOffReady = pool.query("ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS round_off NUMERIC(10,2) NOT NULL DEFAULT 0").catch(e => console.warn("[pharmacy] round_off column:", e.message));
 router.patch("/prescriptions/:id/status", requirePharmacyOrAdmin, async (req, res) => {
   const client = await pool.connect();
   try {
@@ -284,6 +285,7 @@ router.patch("/prescriptions/:id/status", requirePharmacyOrAdmin, async (req, re
     if (!allowed.includes(status))
       return res.status(400).json({ error: "Invalid status. Use: packed, ready, handed_over" });
 
+    await roundOffReady;
     await client.query("BEGIN");
     const lockParams = [req.params.id];
     let lockWhere = "id=$1";
@@ -455,6 +457,13 @@ router.patch("/prescriptions/:id/status", requirePharmacyOrAdmin, async (req, re
         }
     }
 
+    // Round Off (optional): the saved bill total goes to the nearest whole rupee. Not used when charged to the IP main bill.
+    let roundOffAmt = 0;
+    if (status === "handed_over" && req.body.roundOff === true && req.body.chargeToIpBill !== true && billAmount != null && Number.isFinite(billAmount)) {
+      const roundedBill = Math.round(billAmount);
+      roundOffAmt = Math.round((roundedBill - billAmount) * 100) / 100;
+      billAmount = roundedBill;
+    }
     const now = new Date().toISOString();
     const timestampCol = status === "packed" ? "packed_at" : status === "ready" ? "ready_at" : "handed_over_at";
     const vals = [status, now];
@@ -465,7 +474,7 @@ router.patch("/prescriptions/:id/status", requirePharmacyOrAdmin, async (req, re
     }
     if (status === "handed_over" && dispensedJson) { vals.push(dispensedJson); setClause += `, dispensed_items=$${vals.length}`; }
     if (status === "handed_over") {
-      vals.push(billAmount); setClause += `, bill_amount=$${vals.length}`;
+      vals.push(billAmount); setClause += `, bill_amount=$${vals.length}`; vals.push(roundOffAmt); setClause += `, round_off=$${vals.length}`;
       vals.push(tabletsSold); setClause += `, tablets_sold=$${vals.length}`; if (req.body.chargeToIpBill === true) setClause += ", ip_billed=true";
       if (manualJson) { vals.push(manualJson); setClause += `, manual_items=$${vals.length}`; }
       { const pm = String(req.body.paymentMode || "cash").toLowerCase();
@@ -543,6 +552,7 @@ router.post("/walk-in-bill", requirePharmacyOrAdmin, async (req, res) => {
       clean.push({ inventoryItemId, name, qty: inventoryItemId ? Math.round(qtyRaw) : qtyRaw, up });
     }
 
+    await roundOffReady;
     await billReady;
     await client.query("BEGIN"); began = true;
     const hosp = await client.query("SELECT name FROM hospitals WHERE id=$1", [hid]);
@@ -592,7 +602,9 @@ router.post("/walk-in-bill", requirePharmacyOrAdmin, async (req, res) => {
     }
     subtotal = r2(subtotal);
     const discountAmount = r2(subtotal * discPct / 100);
-    const total = r2(subtotal - discountAmount);
+    let total = r2(subtotal - discountAmount);
+    let roundOffAmt = 0;
+    if (b.roundOff === true) { const roundedTotal = Math.round(total); roundOffAmt = r2(roundedTotal - total); total = roundedTotal; }
 
     const parts = ["Walk-in sale (" + source + ")"];
     if (phone) parts.push("Phone: " + phone);
@@ -604,16 +616,16 @@ router.post("/walk-in-bill", requirePharmacyOrAdmin, async (req, res) => {
       `INSERT INTO prescriptions
          (id, booking_id, doctor_id, doctor_name, patient_id, patient_name, hospital_id, hospital_name, items, notes,
           status, packed_by, packed_at, ready_at, handed_over_at, dispensed_items, manual_items,
-          bill_amount, tablets_sold, ip_billed, payment_mode, bill_no, patient_type)
-       VALUES ($1,NULL,NULL,$2,NULL,$3,$4,$5,$6,$7,'handed_over',$8,now(),now(),now(),$9,$10,$11,$12,false,$13,$14,'OP')
+          bill_amount, tablets_sold, ip_billed, payment_mode, bill_no, patient_type, round_off)
+       VALUES ($1,NULL,NULL,$2,NULL,$3,$4,$5,$6,$7,'handed_over',$8,now(),now(),now(),$9,$10,$11,$12,false,$13,$14,'OP',$15)
        RETURNING id, bill_no`,
       [id, doctor || source, customer, hid, hosp.rows[0].name || "", JSON.stringify(items), parts.join(" | "),
        req.user.pharmacyStaffId || null, JSON.stringify(dispensed), manual.length ? JSON.stringify(manual) : null,
-       total, tabletsSold, payMode, billNo]);
+       total, tabletsSold, payMode, billNo, roundOffAmt]);
     await client.query("COMMIT"); began = false;
 
     try { broadcast("hospital_" + hid, { type: "pharmacy_update", status: "handed_over" }); } catch (_) {}
-    res.json({ id: ins.rows[0].id, billNo: ins.rows[0].bill_no, subtotal, discountAmount, total });
+    res.json({ id: ins.rows[0].id, billNo: ins.rows[0].bill_no, subtotal, discountAmount, roundOff: roundOffAmt, total });
   } catch (err) {
     if (began) { try { await client.query("ROLLBACK"); } catch (_) {} }
     res.status(500).json({ error: err.message });
