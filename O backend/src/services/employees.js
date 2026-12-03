@@ -70,16 +70,16 @@ async function createLoginForStaff(client, staff, opts) {
     try {
       if (loginType === "nurse") {
         loginId = rid("nu_");
-        await client.query("INSERT INTO nurses (id, hospital_id, nurse_code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,1)", [loginId, hid, code, name, phone, hash]);
+        await client.query("INSERT INTO nurses (id, hospital_id, nurse_code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,0)", [loginId, hid, code, name, phone, hash]);
       } else if (loginType === "front_office") {
         loginId = rid("fos_");
-        await client.query("INSERT INTO front_office_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,1)", [loginId, hid, code, name, phone, hash]);
+        await client.query("INSERT INTO front_office_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,0)", [loginId, hid, code, name, phone, hash]);
       } else if (loginType === "pharmacy") {
         loginId = rid("ps_");
-        await client.query("INSERT INTO pharmacy_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,1)", [loginId, hid, code, name, phone, hash]);
+        await client.query("INSERT INTO pharmacy_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,0)", [loginId, hid, code, name, phone, hash]);
       } else if (loginType === "insurance_desk") {
         loginId = rid("ids_");
-        await client.query("INSERT INTO insurance_desk_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,1)", [loginId, hid, code, name, phone || null, hash]);
+        await client.query("INSERT INTO insurance_desk_staff (id, hospital_id, code, name, phone, password, first_login) VALUES ($1,$2,$3,$4,$5,$6,0)", [loginId, hid, code, name, phone || null, hash]);
       } else if (loginType === "lab") {
         loginId = rid("hls_");
         await client.query("INSERT INTO hospital_lab_staff (id, hospital_id, code, name, phone, password) VALUES ($1,$2,$3,$4,$5,$6)", [loginId, hid, code, name, phone || null, hash]);

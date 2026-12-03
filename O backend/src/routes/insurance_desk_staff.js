@@ -23,7 +23,7 @@ pool.query(`
     name        TEXT NOT NULL,
     phone       TEXT,
     password    TEXT NOT NULL,
-    first_login INTEGER NOT NULL DEFAULT 1,
+    first_login INTEGER NOT NULL DEFAULT 0,
     is_active   INTEGER NOT NULL DEFAULT 1,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
   );
@@ -80,7 +80,6 @@ router.post("/login", async (req, res) => {
     const s = await findStaff(code);
     if (!s || s.is_active === 0) return res.status(401).json({ error: "Invalid access code. Please check with your admin." });
     if (!(await bcrypt.compare(String(password), s.password))) return res.status(401).json({ error: "Incorrect password." });
-    if (s.first_login === 1) return res.json({ firstLogin: true });
     const p = payloadOf(s);
     res.json({ token: sign(p), user: p });
   } catch (err) { console.error("[ins-desk login]", err.message); res.status(500).json({ error: err.message }); }
@@ -168,7 +167,7 @@ router.patch("/staff/:id/password", requireAdminOrHospitalAdmin, async (req, res
     if (!password || String(password).length < 6) return res.status(400).json({ error: "Password must be at least 6 characters" });
     const hash = await bcrypt.hash(String(password), 10);
     const { rows } = await pool.query(
-      "UPDATE insurance_desk_staff SET password=$1, first_login=1 WHERE id=$2 AND hospital_id=$3 RETURNING id", [hash, req.params.id, hid]);
+      "UPDATE insurance_desk_staff SET password=$1, first_login=0 WHERE id=$2 AND hospital_id=$3 RETURNING id", [hash, req.params.id, hid]);
     if (!rows.length) return res.status(404).json({ error: "Staff not found" });
     await syncPassword({ type: "insurance_desk", id: req.params.id, hospitalId: hid, plain: String(password), action: "change", actorId: req.user && req.user.id });
     res.json({ success: true });

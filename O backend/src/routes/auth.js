@@ -588,10 +588,6 @@ router.post(
       if (!(await checkPharmacyPassword(staff, password))) {
         return res.status(401).json({ error: "Incorrect password." });
       }
-      if (!staff.password || staff.first_login === 1) {
-        return res.json({ firstLogin: true });
-      }
-
       const payload = pharmacyPayload(staff);
       logAccess(req, { action: "login.pharmacy", resourceType: "pharmacy_staff", resourceId: String(staff.id) });
       return res.json({ token: sign(payload), user: payload });
