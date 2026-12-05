@@ -1,6 +1,6 @@
+"use strict";
 require("./instrument");
 const Sentry = require("@sentry/node");
-"use strict";
 require("dotenv").config();
 const express    = require("express");
 const http       = require("http");
