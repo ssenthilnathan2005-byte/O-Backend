@@ -40,12 +40,7 @@ router.post("/", requireAuth, async (req, res) => {
     const u = found.rows[0];
     if (!u) return res.status(404).json({ error: "Account not found." });
     const b = req.body || {};
-    if (Number(u.password_set) === 0) {
-      if (String(b.confirm || "").trim() !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm." });
-    } else {
-      const given = String(b.password || "");
-      if (!given || !(await bcrypt.compare(given, u.password || ""))) return res.status(403).json({ error: "Incorrect password." });
-    }
+    if (String(b.confirm || "").trim() !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm." });
     const dup = await pool.query("SELECT id FROM deletion_requests WHERE user_id=$1 AND status='new' LIMIT 1", [uid]);
     if (!dup.rows.length) {
       const id = "dr_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
