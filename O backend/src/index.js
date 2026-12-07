@@ -201,6 +201,7 @@ const inventoryRoutes = require("./routes/inventory");
 const hospitalLabRoutes = require("./routes/hospital_lab");
 const nursingRoutes = require("./routes/nursing");
 app.use("/api/hospital", hospitalExportRoutes);
+app.use("/api/hospital-range-export", require("./routes/range_exports"));
 app.use("/api/pharmacy", pharmacyRoutes);
 app.use("/api/pharmacy-owner", pharmacyOwnerRoutes);
 app.use("/api/pharmacies", pharmaciesPublicRoutes);
