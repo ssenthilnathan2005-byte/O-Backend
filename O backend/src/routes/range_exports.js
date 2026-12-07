@@ -302,15 +302,68 @@ router.get("/revenue", requireAuth, requireAnyPerm("revenue", "billing"), async 
     const tIpd = ipd.reduce((s, r) => s + ipdNet(r), 0);
 
     const wb = new ExcelJS.Workbook();
-    sheet(wb, "Summary", [["Item", "k", 40], ["Amount (Rs)", "v", 20]], [
-      { k: "From", v: range.from },
-      { k: "To", v: range.to },
-      { k: "Consultation revenue (" + cons.length + " completed visits)", v: tCons },
-      { k: "Laboratory revenue (" + lab.length + " reports ready)", v: tLab },
-      { k: "Pharmacy revenue (" + pharm.length + " handed over)", v: tPharm },
-      { k: "Inward (IPD) collected, net of refunds", v: tIpd },
-      { k: "GRAND TOTAL REVENUE", v: tCons + tLab + tPharm + tIpd },
-    ]).getRow(8).font = { bold: true };
+    const lostVisits = (await pool.query(
+      `SELECT b.doctor_name, COALESCE(d.doctor_fee, 0) AS fee
+         FROM bookings b JOIN doctors d ON d.id = b.doctor_id
+        WHERE d.hospital_id = $1 AND b.status IN ('cancelled', 'unvisited') AND b.date >= $2 AND b.date <= $3`, p)).rows;
+    const lostLab = (await pool.query(
+      `SELECT o.test_name, COALESCE(NULLIF(t.price, 0), o.amount, 0) AS price
+         FROM hospital_lab_orders o LEFT JOIN hospital_lab_tests t ON t.id = o.test_id
+        WHERE o.hospital_id = $1 AND o.status = 'cancelled'
+          AND (o.ordered_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date`, p)).rows;
+
+    const paid = cons.filter((r) => Number(r.payment_done) === 1).reduce((s, r) => s + num(r.fee), 0);
+    const lost = lostVisits.reduce((s, r) => s + num(r.fee), 0) + lostLab.reduce((s, r) => s + num(r.price), 0);
+    const line = (k, v, how) => ({ k, v, how });
+    const summary = sheet(wb, "Summary", [["Item", "k", 34], ["Amount (Rs)", "v", 18], ["What this means", "how", 70]], [
+      line("From", range.from, ""),
+      line("To", range.to, ""),
+      line("Consultation revenue", tCons, cons.length + " completed visits x doctor fee"),
+      line("Laboratory revenue", tLab, lab.length + " lab reports ready x test price"),
+      line("Pharmacy revenue", tPharm, pharm.length + " prescriptions handed over (outpatients)"),
+      line("Inward (IPD) collections", tIpd, "Money received from inpatients minus refunds"),
+      line("GRAND TOTAL REVENUE", tCons + tLab + tPharm + tIpd, "Consultation + Laboratory + Pharmacy + Inward"),
+      line("Consultation fees paid", paid, "Included in consultation revenue"),
+      line("Consultation fees unpaid", tCons - paid, "Included in consultation revenue, not yet marked paid"),
+      line("Lost revenue", lost, lostVisits.length + " cancelled/not visited bookings and " + lostLab.length + " cancelled lab orders (not in total)"),
+    ]);
+    summary.getRow(8).font = { bold: true };
+
+    const group = (list, key, init, add) => {
+      const m = new Map();
+      for (const r of list) {
+        const k = r[key] || "Unknown";
+        if (!m.has(k)) m.set(k, init(k, r));
+        add(m.get(k), r);
+      }
+      return m;
+    };
+    const doc = (name, r) => ({ name, fee: num(r.fee), visits: 0, total: 0, paid: 0, unpaid: 0, lostN: 0, lost: 0 });
+    const docs = group(cons, "doctor_name", doc, (o, r) => {
+      o.visits++; o.total += num(r.fee);
+      o[Number(r.payment_done) === 1 ? "paid" : "unpaid"] += num(r.fee);
+    });
+    for (const r of lostVisits) {
+      const k = r.doctor_name || "Unknown";
+      if (!docs.has(k)) docs.set(k, doc(k, r));
+      docs.get(k).lostN++; docs.get(k).lost += num(r.fee);
+    }
+    sheet(wb, "By Doctor", [
+      ["Doctor", "name", 24], ["Fee per visit", "fee", 14], ["Visits completed", "visits", 17], ["Total (Rs)", "total", 14],
+      ["Paid (Rs)", "paid", 14], ["Unpaid (Rs)", "unpaid", 14], ["Lost visits", "lostN", 12], ["Lost (Rs)", "lost", 14],
+    ], [...docs.values()]);
+
+    const test = (name, r) => ({ name, done: 0, total: 0, cancelled: 0, lost: 0 });
+    const tests = group(lab, "test_name", test, (o, r) => { o.done++; o.total += num(r.price); });
+    for (const r of lostLab) {
+      const k = r.test_name || "Unknown";
+      if (!tests.has(k)) tests.set(k, test(k, r));
+      tests.get(k).cancelled++; tests.get(k).lost += num(r.price);
+    }
+    sheet(wb, "By Lab Test", [
+      ["Lab test", "name", 30], ["Reports done", "done", 14], ["Total (Rs)", "total", 14],
+      ["Cancelled", "cancelled", 12], ["Lost (Rs)", "lost", 14],
+    ], [...tests.values()]);
 
     sheet(wb, "Daily Revenue", [
       ["Date", "date", 12], ["Consultation (Rs)", "cons", 18], ["Laboratory (Rs)", "lab", 16],
@@ -393,7 +446,7 @@ router.get("/attendance", requireAuth, requireAnyPerm("attendance", "hr"), async
     for (const r of [...staff, ...recs]) {
       if (!people.has(r.id)) people.set(r.id, { name: r.name, role: r.role, dept: r.department || "", total: 0 });
     }
-    const MARK = { present: "Yes", absent: "No", leave: "No", half_day: "Half" };
+    const MARK = { present: "\u2713", absent: "\u2717", leave: "\u2717", half_day: "\u00bd" };
     for (const r of recs) {
       const row = people.get(r.id);
       row[r.day.slice(0, 10)] = MARK[r.status] || r.status;
@@ -412,6 +465,17 @@ router.get("/attendance", requireAuth, requireAnyPerm("attendance", "hr"), async
       ["Days Present", "total", 14],
     ], rows);
     ws.views = [{ state: "frozen", xSplit: 1, ySplit: 1 }];
+    const COLOR = { "\u2713": "FF15803D", "\u2717": "FFDC2626", "\u00bd": "FFD97706" };
+    ws.eachRow((row) => row.eachCell((c, n) => {
+      if (n <= 3) return;
+      c.alignment = { horizontal: "center" };
+      if (COLOR[c.value]) c.font = { bold: true, color: { argb: COLOR[c.value] } };
+    }));
+    ws.addRow([]);
+    ws.addRow(["\u2713 = Present"]);
+    ws.addRow(["\u2717 = Absent or leave"]);
+    ws.addRow(["\u00bd = Half day (counts as 0.5)"]);
+    ws.addRow(["- = Not marked"]);
 
     await send(res, wb, "attendance_" + range.from + "_to_" + range.to + ".xlsx");
   } catch (err) {
