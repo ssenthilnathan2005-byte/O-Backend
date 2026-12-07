@@ -244,6 +244,7 @@ app.use("/api/availability", require("./routes/availability"));
 app.use("/api/leaves", require("./routes/leaves"));
 app.use("/api", require("./routes/maternity"));
 app.use("/api/enquiries", require("./routes/enquiries"));
+app.use("/api/deletion-requests", require("./routes/deletion_requests"));
 app.use("/api/access-requests", require("./routes/access_requests"));
 app.use("/api/activity", require("./routes/activity"));
 app.use('/api/app-version', require('./routes/appversion'));
