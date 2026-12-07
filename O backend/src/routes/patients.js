@@ -257,7 +257,7 @@ router.post("/me/delete", requireAuth, async (req, res) => {
       if (String((req.body || {}).confirm || "").trim() !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm." });
     } else {
       const given = String((req.body || {}).password || "");
-      if (!given || !(await bcrypt.compare(given, u.password || ""))) return res.status(401).json({ error: "Incorrect password." });
+      if (!given || !(await bcrypt.compare(given, u.password || ""))) return res.status(403).json({ error: "Incorrect password." });
     }
     const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
     const open = await client.query("SELECT (SELECT count(*) FROM bookings WHERE patient_id=$1 AND status=$2 AND date >= $3) AS b, (SELECT count(*) FROM lab_bookings WHERE patient_id=$1 AND status IN ($4,$5)) AS l, (SELECT count(*) FROM ambulance_bookings WHERE patient_id=$1 AND status IN ($6,$7,$8)) AS a", [uid, "confirmed", today, "booked", "technician_assigned", "requested", "dispatched", "en_route"]);
