@@ -275,7 +275,7 @@ router.get("/revenue", requireAuth, requireAnyPerm("revenue", "billing"), async 
 
     const ipd = (await pool.query(
       `SELECT y.created_at, y.kind, y.mode, y.amount, y.note,
-              COALESCE(i.patient_name, '') AS patient_name, COALESCE(i.uhid, '') AS uhid
+              COALESCE(i.patient_name, '') AS patient_name, COALESCE(to_jsonb(i)->>'uhid', (SELECT u.uhid::text FROM users u WHERE u.id::text = to_jsonb(i)->>'patient_id'), '') AS uhid
          FROM ipd_payments y LEFT JOIN inward_patients i ON i.id = y.inward_id
         WHERE y.hospital_id = $1
           AND (y.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
@@ -338,6 +338,25 @@ router.get("/revenue", requireAuth, requireAnyPerm("revenue", "billing"), async 
       ["Amount (Rs)", "amt", 14], ["Note", "note", 34],
     ], ipd.map((r) => ({ at: ist(r.created_at), uhid: r.uhid, name: r.patient_name, kind: r.kind, mode: r.mode || "", amt: ipdNet(r), note: r.note || "" })));
 
+    wb.eachSheet((ws) => {
+      ws.getRow(1).eachCell((c) => {
+        c.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } };
+      });
+      const money = [];
+      ws.columns.forEach((c, i) => { if (String(c.header).includes("(Rs)")) { c.numFmt = "#,##0.00"; money.push(i + 1); } });
+      if (ws.name === "Summary" || ws.rowCount < 2) return;
+      const last = ws.rowCount;
+      const total = ws.addRow([]);
+      total.getCell(1).value = "TOTAL";
+      for (const n of money) {
+        let sum = 0;
+        for (let r = 2; r <= last; r++) sum += Number(ws.getRow(r).getCell(n).value) || 0;
+        total.getCell(n).value = Math.round(sum * 100) / 100;
+      }
+      total.font = { bold: true };
+    });
+
     await send(res, wb, "revenue_" + range.from + "_to_" + range.to + ".xlsx");
   } catch (err) {
     console.error("[range-export/revenue]", err.message);
@@ -354,40 +373,45 @@ router.get("/attendance", requireAuth, requireAnyPerm("attendance", "hr"), async
     if (!range) return;
     const p = [hospitalId, range.from, range.to];
 
-    const sum = (await pool.query(
-      `SELECT s.name, s.role, s.department,
-              COUNT(*) FILTER (WHERE a.status = 'present')::int  AS present,
-              COUNT(*) FILTER (WHERE a.status = 'half_day')::int AS half_day,
-              COUNT(*) FILTER (WHERE a.status = 'leave')::int    AS leave,
-              COUNT(*) FILTER (WHERE a.status = 'absent')::int   AS absent
+    const staff = (await pool.query(
+      `SELECT s.id, s.name, s.role, s.department
          FROM hospital_staff s
-         LEFT JOIN staff_attendance a ON a.staff_id = s.id AND a.attendance_date >= $2 AND a.attendance_date <= $3
         WHERE s.hospital_id = $1 AND s.removed_at IS NULL AND s.is_active = 1
-        GROUP BY s.id, s.name, s.role, s.department
-        ORDER BY s.role, s.name`, p)).rows;
+        ORDER BY s.role, s.name`, [hospitalId])).rows;
 
     const recs = (await pool.query(
-      `SELECT a.attendance_date, s.name, s.role, s.department, a.status, a.note
+      `SELECT a.attendance_date::text AS day, s.id, s.name, s.role, s.department, a.status
          FROM staff_attendance a JOIN hospital_staff s ON s.id = a.staff_id
         WHERE a.hospital_id = $1 AND a.attendance_date >= $2 AND a.attendance_date <= $3
-        ORDER BY a.attendance_date, s.role, s.name
+        ORDER BY s.role, s.name
         LIMIT 100000`, p)).rows;
 
     if (!recs.length) return res.status(404).json({ error: "No attendance marked for this period." });
 
-    const wb = new ExcelJS.Workbook();
-    sheet(wb, "Summary", [
-      ["Staff", "name", 26], ["Role", "role", 16], ["Department", "dept", 18], ["Present", "present", 10],
-      ["Half Day", "half", 10], ["Leave", "leave", 10], ["Absent", "absent", 10], ["Days Marked", "marked", 13],
-    ], sum.map((r) => ({
-      name: r.name, role: r.role, dept: r.department || "", present: r.present, half: r.half_day,
-      leave: r.leave, absent: r.absent, marked: r.present + r.half_day + r.leave + r.absent,
-    })));
+    // One row per staff ID, one column per date
+    const people = new Map();
+    for (const r of [...staff, ...recs]) {
+      if (!people.has(r.id)) people.set(r.id, { name: r.name, role: r.role, dept: r.department || "", total: 0 });
+    }
+    const MARK = { present: "Yes", absent: "No", leave: "No", half_day: "Half" };
+    for (const r of recs) {
+      const row = people.get(r.id);
+      row[r.day.slice(0, 10)] = MARK[r.status] || r.status;
+      row.total += r.status === "present" ? 1 : r.status === "half_day" ? 0.5 : 0;
+    }
+    const days = eachDay(range.from, range.to);
+    const rows = [...people.values()].map((row) => {
+      for (const d of days) if (!row[d]) row[d] = "-";
+      return row;
+    });
 
-    sheet(wb, "Daily Records", [
-      ["Date", "date", 12], ["Staff", "name", 26], ["Role", "role", 16], ["Department", "dept", 18],
-      ["Status", "status", 12], ["Note", "note", 34],
-    ], recs.map((r) => ({ date: r.attendance_date, name: r.name, role: r.role, dept: r.department || "", status: r.status, note: r.note || "" })));
+    const wb = new ExcelJS.Workbook();
+    const ws = sheet(wb, "Attendance", [
+      ["Staff", "name", 26], ["Role", "role", 16], ["Department", "dept", 18],
+      ...days.map((d) => [d.slice(8) + "-" + d.slice(5, 7), d, 7]),
+      ["Days Present", "total", 14],
+    ], rows);
+    ws.views = [{ state: "frozen", xSplit: 1, ySplit: 1 }];
 
     await send(res, wb, "attendance_" + range.from + "_to_" + range.to + ".xlsx");
   } catch (err) {
