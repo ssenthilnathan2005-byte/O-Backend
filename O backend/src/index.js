@@ -1,4 +1,6 @@
 "use strict";
+require("./instrument");
+const Sentry = require("@sentry/node");
 require("dotenv").config();
 const express    = require("express");
 const http       = require("http");
@@ -260,6 +262,8 @@ app.get("/api/health", async (_req, res) => {
 app.use((_req, res) => res.status(404).json({ error: "Route not found" }));
 
 // ── Global error handler ──────────────────────────────────────────────────────
+Sentry.setupExpressErrorHandler(app);
+
 app.use((err, _req, res, _next) => {
   console.error("[ERROR]", err.message);
   if (!res.headersSent) {
