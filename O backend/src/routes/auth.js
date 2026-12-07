@@ -118,6 +118,9 @@ router.post(
       const password = String(req.body.password || "");
       const rawEmail = String(req.body.email || "").trim().toLowerCase();
       const rawPhone = String(req.body.phone || "").trim();
+      const consentGiven = req.body.privacyConsent === true;
+      const consentVersion = consentGiven ? (/^[A-Za-z0-9._-]{1,32}$/.test(String(req.body.privacyConsentVersion || "")) ? String(req.body.privacyConsentVersion) : "unspecified") : null;
+      const consentAt = consentGiven ? new Date().toISOString() : null;
 
       if (!rawEmail && !rawPhone) {
         return res.status(400).json({ error: "Please provide an email address or a 10-digit phone number." });
@@ -144,9 +147,9 @@ router.post(
         }
         const id = `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         await pool.query(
-          `INSERT INTO users (id, name, password, role, phone, phone_verified)
-           VALUES ($1, $2, $3, 'patient', $4, 1)`,
-          [id, name, hash, normPhone]
+          `INSERT INTO users (id, name, password, role, phone, phone_verified, privacy_consent_version, privacy_consent_at)
+           VALUES ($1, $2, $3, 'patient', $4, 1, $5, $6)`,
+          [id, name, hash, normPhone, consentVersion, consentAt]
         );
         const { rows: userRows } = await pool.query("SELECT * FROM users WHERE id=$1", [id]);
         const user = userRows[0];
@@ -172,9 +175,9 @@ router.post(
       }
       const id = `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await pool.query(
-        `INSERT INTO users (id, email, name, password, role, phone_verified)
-         VALUES ($1, $2, $3, $4, 'patient', 0)`,
-        [id, rawEmail, name, hash]
+        `INSERT INTO users (id, email, name, password, role, phone_verified, privacy_consent_version, privacy_consent_at)
+         VALUES ($1, $2, $3, $4, 'patient', 0, $5, $6)`,
+        [id, rawEmail, name, hash, consentVersion, consentAt]
       );
       const { rows: userRows } = await pool.query("SELECT * FROM users WHERE id=$1", [id]);
       const user = userRows[0];
