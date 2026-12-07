@@ -2,6 +2,7 @@
 const express = require("express");
 const { pool } = require("../db/init");
 const { requireAdmin, requireAuth } = require("../middleware/auth");
+const bcrypt = require("bcrypt");
 
 const router = express.Router();
 
@@ -243,6 +244,54 @@ router.linkFamily = linkFamily;
 module.exports = router;
 
 // ── DELETE patient permanently ────────────────────────────────────────────────
+// -- POST /api/patients/me/delete: patient deletes (anonymises) their own account --
+router.post("/me/delete", requireAuth, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const uid = req.user && req.user.id;
+    if (!uid || req.user.role !== "patient") return res.status(403).json({ error: "Only patient accounts can be deleted here." });
+    const found = await client.query("SELECT id, password, password_set FROM users WHERE id=$1 AND role=$2", [uid, "patient"]);
+    const u = found.rows[0];
+    if (!u) return res.status(404).json({ error: "Account not found." });
+    if (Number(u.password_set) === 0) {
+      if (String((req.body || {}).confirm || "").trim() !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm." });
+    } else {
+      const given = String((req.body || {}).password || "");
+      if (!given || !(await bcrypt.compare(given, u.password || ""))) return res.status(401).json({ error: "Incorrect password." });
+    }
+    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    const open = await client.query("SELECT (SELECT count(*) FROM bookings WHERE patient_id=$1 AND status=$2 AND date >= $3) AS b, (SELECT count(*) FROM lab_bookings WHERE patient_id=$1 AND status IN ($4,$5)) AS l, (SELECT count(*) FROM ambulance_bookings WHERE patient_id=$1 AND status IN ($6,$7,$8)) AS a", [uid, "confirmed", today, "booked", "technician_assigned", "requested", "dispatched", "en_route"]);
+    const o = open.rows[0];
+    if (Number(o.b) + Number(o.l) + Number(o.a) > 0) return res.status(409).json({ error: "You have an upcoming appointment, lab test or ambulance request. Please cancel it or wait until it is finished, then delete your account." });
+    const gone = "Deleted user";
+    const dead = await bcrypt.hash("deleted_" + uid + "_" + Date.now() + "_" + Math.random(), 10);
+    await client.query("BEGIN");
+    await client.query("UPDATE users SET name=$2, email=NULL, phone=NULL, password=$3, password_set=1, phone_verified=0, year_of_birth=NULL, area=NULL, blood_group=NULL, gender=NULL, abha_id=NULL, abha_linked_at=NULL, walkin_hospital_id=NULL WHERE id=$1", [uid, gone, dead]);
+    await client.query("UPDATE bookings SET patient_name=$2, phone=NULL WHERE patient_id=$1", [uid, gone]);
+    await client.query("UPDATE lab_bookings SET patient_name=$2, phone=$3, address=NULL, notes=NULL WHERE patient_id=$1", [uid, gone, ""]);
+    await client.query("UPDATE ambulance_bookings SET patient_name=$2, phone=$3, pickup_address=$4, landmark=NULL, latitude=NULL, longitude=NULL, notes=NULL WHERE patient_id=$1", [uid, gone, "", "Removed"]);
+    await client.query("UPDATE prescriptions SET patient_name=$2 WHERE patient_id=$1", [uid, gone]);
+    const wipe = async (table, col) => {
+      const t = await client.query("SELECT to_regclass($1) AS t", ["public." + table]);
+      if (t.rows[0].t) await client.query("DELETE FROM " + table + " WHERE " + col + "=$1", [uid]);
+    };
+    await wipe("family_members", "user_id");
+    await wipe("fcm_tokens", "patient_id");
+    await wipe("patient_insurance", "user_id");
+    await wipe("phone_share_requests", "requester_id");
+    await wipe("patient_recovery_codes", "user_id");
+    await client.query("COMMIT");
+    console.log("[patients] self-deleted (anonymised) " + uid);
+    return res.json({ success: true });
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch (e) {}
+    console.error("[patients me/delete]", err.message);
+    return res.status(500).json({ error: "Could not delete the account. Please contact support." });
+  } finally {
+    client.release();
+  }
+});
+
 router.delete("/:id", requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
