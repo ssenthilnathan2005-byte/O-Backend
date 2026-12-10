@@ -133,6 +133,15 @@ router.get("/", async (req, res) => {
     const countMap = {};
     countRows.forEach(cr => { countMap[cr.hospital_id] = Number(cr.c); });
 
+    // Patient review ratings (average + count). No table yet / no reviews -> no rating.
+    const ratingMap = {};
+    try {
+      const { rows: rr } = await pool.query(
+        "SELECT hospital_id, ROUND(AVG(rating), 1) AS avg, COUNT(*) AS c FROM hospital_reviews WHERE status = 'submitted' GROUP BY hospital_id"
+      );
+      rr.forEach(x => { ratingMap[x.hospital_id] = { avg: Number(x.avg), count: Number(x.c) }; });
+    } catch (_) { /* hospital_reviews not created yet */ }
+
     const result = rows.map(r => {
       let photoUrl = null;
       if (hasPhoto(r)) {
@@ -158,6 +167,8 @@ router.get("/", async (req, res) => {
         plan: r.plan || "premium",
         ratePerToken: r.rate_per_token != null ? Number(r.rate_per_token) : 15,
         doctorCount: countMap[r.id] || 0,
+        reviewRating: ratingMap[r.id] ? ratingMap[r.id].avg : null,
+        reviewCount: ratingMap[r.id] ? ratingMap[r.id].count : 0,
       };
     });
 
