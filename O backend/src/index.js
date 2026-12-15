@@ -181,6 +181,7 @@ app.use("/api/family-members", require("./routes/family_members"));
 app.use("/api/reviews", require("./routes/reviews"));
 app.use("/api/payments",  paymentRoutes);
 app.use("/api/push", pushRoutes);
+app.use("/api/care", require("./routes/care"));
 app.use("/api/chat", chatRoutes);
 app.use("/api/admin/cleanup", adminCleanupRoutes);
 const doctorExportRoutes = require("./routes/doctor_exports");
