@@ -118,10 +118,15 @@ router.get("/", requireAuth, async (req, res) => {
 router.get("/session/:sessionId", requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(
-      "SELECT id, patient_id, patient_name, doctor_id, doctor_name, hospital_name, date, session, token_number, session_id, payment_done, status, phone, complaint, patient_age, patient_area, patient_gender, patient_blood_group, close_reason, late_flag, late_eta_minutes, created_at FROM bookings WHERE session_id=$1 AND status!='cancelled' AND archived = FALSE ORDER BY token_number ASC",
+      "SELECT id, patient_id, patient_name, doctor_id, doctor_name, hospital_name, date, session, token_number, session_id, payment_done, status, phone, complaint, patient_age, patient_area, patient_gender, patient_blood_group, close_reason, late_flag, late_eta_minutes, created_at, to_jsonb(bookings)->>'for_user_id' AS for_user_id FROM bookings WHERE session_id=$1 AND status!='cancelled' AND archived = FALSE ORDER BY token_number ASC",
       [req.params.sessionId]
     );
-    res.json(rows.map(row2booking));
+    res.json(rows.map(r => {
+      // Patients see personal details only on their own bookings
+      const mine = r.patient_id === req.user.id || r.for_user_id === req.user.id;
+      if (req.user.role !== "patient" || mine) return row2booking(r);
+      return row2booking({ ...r, patient_id: "", patient_name: "", phone: "", complaint: "", patient_age: null, patient_area: null, patient_gender: null, patient_blood_group: null, close_reason: null, late_flag: null, late_eta_minutes: null });
+    }));
   } catch (err) {
     console.error("[bookings GET /session]", err.message);
     res.status(500).json({ error: err.message });
