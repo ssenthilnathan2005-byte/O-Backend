@@ -121,10 +121,17 @@ router.get("/session/:sessionId", requireAuth, async (req, res) => {
       "SELECT id, patient_id, patient_name, doctor_id, doctor_name, hospital_name, date, session, token_number, session_id, payment_done, status, phone, complaint, patient_age, patient_area, patient_gender, patient_blood_group, close_reason, late_flag, late_eta_minutes, created_at, to_jsonb(bookings)->>'for_user_id' AS for_user_id FROM bookings WHERE session_id=$1 AND status!='cancelled' AND archived = FALSE ORDER BY token_number ASC",
       [req.params.sessionId]
     );
+    // Staff see details only for their own hospital, doctors only for their own patients
+    const u = req.user;
+    const { rows: docs } = await pool.query("SELECT id, hospital_id FROM doctors WHERE id = ANY($1)", [rows.map(r => r.doctor_id)]);
+    const hospitalOfDoctor = new Map(docs.map(d => [d.id, d.hospital_id]));
     res.json(rows.map(r => {
       // Patients see personal details only on their own bookings
       const mine = r.patient_id === req.user.id || r.for_user_id === req.user.id;
-      if (req.user.role !== "patient" || mine) return row2booking(r);
+      const staff = u.role === "admin"
+        || (u.role === "doctor" && u.doctorId === r.doctor_id)
+        || (u.role !== "patient" && !!u.hospitalId && hospitalOfDoctor.get(r.doctor_id) === u.hospitalId);
+      if (staff || mine) return row2booking(r);
       return row2booking({ ...r, patient_id: "", patient_name: "", phone: "", complaint: "", patient_age: null, patient_area: null, patient_gender: null, patient_blood_group: null, close_reason: null, late_flag: null, late_eta_minutes: null });
     }));
   } catch (err) {
