@@ -303,7 +303,20 @@ router.post("/", requireAuth, async (req, res) => {
 });
 
 // ── PATCH booking status ──────────────────────────────────────────────────────
-router.patch("/:id/status", requireDoctorOrAdmin, async (req, res) => {
+// Doctors change only their own bookings, staff only their own hospital's
+async function requireOwnBooking(req, res, next) {
+  try {
+    const u = req.user;
+    if (u.role === "admin") return next();
+    const { rows } = await pool.query("SELECT b.doctor_id, d.hospital_id FROM bookings b JOIN doctors d ON d.id = b.doctor_id WHERE b.id=$1", [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: "Booking not found" });
+    const ok = u.role === "doctor" ? u.doctorId === rows[0].doctor_id : !!u.hospitalId && u.hospitalId === rows[0].hospital_id;
+    if (!ok) return res.status(403).json({ error: "Not your booking" });
+    next();
+  } catch (e) { res.status(500).json({ error: "Could not check access" }); }
+}
+
+router.patch("/:id/status", requireDoctorOrAdmin, requireOwnBooking, async (req, res) => {
   try {
     const { status } = req.body;
     const valid = ["confirmed","completed","unvisited","cancelled"];

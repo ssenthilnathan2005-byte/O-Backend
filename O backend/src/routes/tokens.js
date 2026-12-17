@@ -134,7 +134,24 @@ router.get("/:sessionId", async (req, res) => {
 });
 
 // ── POST regulate ─────────────────────────────────────────────────────────────
-router.post("/:sessionId/regulate", requireDoctorOrAdmin, async (req, res) => {
+// Doctors run only their own queue; hospital admins only their own hospital's
+async function requireOwnSession(req, res, next) {
+  try {
+    const u = req.user;
+    const docId = String(req.params.sessionId || "").split("_")[0];
+    if (u.role === "doctor") {
+      if (u.doctorId === docId) return next();
+      return res.status(403).json({ error: "Not your queue" });
+    }
+    if (u.hospitalId) {
+      const { rows } = await pool.query("SELECT hospital_id FROM doctors WHERE id=$1", [docId]);
+      if (!rows[0] || rows[0].hospital_id !== u.hospitalId) return res.status(403).json({ error: "Not your hospital's queue" });
+    }
+    next();
+  } catch (e) { res.status(500).json({ error: "Could not check access" }); }
+}
+
+router.post("/:sessionId/regulate", requireDoctorOrAdmin, requireOwnSession, async (req, res) => {
   const clicked = Number(req.body.clickedToken);
   if (!Number.isInteger(clicked))
     return res.status(400).json({ error: "clickedToken must be an integer" });
@@ -200,7 +217,7 @@ router.post("/:sessionId/regulate", requireDoctorOrAdmin, async (req, res) => {
 
 // ── POST complete ─────────────────────────────────────────────────────────────
 // Marks the current token as green (seen by doctor) — NOT eligible for refund
-router.post("/:sessionId/complete", requireDoctorOrAdmin, async (req, res) => {
+router.post("/:sessionId/complete", requireDoctorOrAdmin, requireOwnSession, async (req, res) => {
   await withTx(req.params.sessionId, res, async (state, client) => {
     const statuses = { ...state.tokenStatuses };
     const completedToken = state.currentToken;
@@ -230,7 +247,7 @@ router.post("/:sessionId/complete", requireDoctorOrAdmin, async (req, res) => {
 // Patient was not present — marked unvisited (purple). Eligible for refund.
 // Accepts optional tokenNum in body — used when skipping directly from a red
 // token without calling regulate first (currentToken would be null otherwise).
-router.post("/:sessionId/skip", requireDoctorOrAdmin, async (req, res) => {
+router.post("/:sessionId/skip", requireDoctorOrAdmin, requireOwnSession, async (req, res) => {
   await withTx(req.params.sessionId, res, async (state, client) => {
     const statuses = { ...state.tokenStatuses };
 
@@ -273,7 +290,7 @@ router.post("/:sessionId/skip", requireDoctorOrAdmin, async (req, res) => {
 
 // ── POST complete-skipped ─────────────────────────────────────────────────────
 // Previously skipped patient returned and was seen — NOT eligible for refund
-router.post("/:sessionId/complete-skipped", requireDoctorOrAdmin, async (req, res) => {
+router.post("/:sessionId/complete-skipped", requireDoctorOrAdmin, requireOwnSession, async (req, res) => {
   const tokenNum = Number(req.body.tokenNum);
   await withTx(req.params.sessionId, res, async (state, client) => {
     const statuses = { ...state.tokenStatuses };
@@ -445,7 +462,7 @@ async function closeWithCarryOver(req, res, sessionId, target) {
 }
 
 // ── POST close session ────────────────────────────────────────────────────────
-router.post("/:sessionId/close", requireDoctorOrAdmin, async (req, res) => {
+router.post("/:sessionId/close", requireDoctorOrAdmin, requireOwnSession, async (req, res) => {
   const sessionId = req.params.sessionId;
   const reason = String(req.body.reason || "").trim();
   const carryOverTo = String(req.body.carryOverTo || "").trim().toLowerCase();
@@ -490,7 +507,7 @@ router.post("/:sessionId/close", requireDoctorOrAdmin, async (req, res) => {
 });
 
 // ── POST priority-slot ────────────────────────────────────────────────────────
-router.post("/:sessionId/priority-slot", requireDoctorOrAdmin, async (req, res) => {
+router.post("/:sessionId/priority-slot", requireDoctorOrAdmin, requireOwnSession, async (req, res) => {
   const { slotIndex, slot } = req.body;
   await withTx(req.params.sessionId, res, async (state, client) => {
     const slots = { ...state.prioritySlots, [slotIndex]: slot };
