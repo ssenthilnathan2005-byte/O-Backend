@@ -783,4 +783,25 @@ router.post("/:id/reset-login", requireAdmin, async (req, res) => {
   }
 });
 
+// DELETE /api/labs/:id - super admin only; labs with bookings are kept
+router.delete("/:id", requireAdmin, async (req, res) => {
+  try {
+    const { rows } = await pool.query("SELECT admin_user_id FROM labs WHERE id=$1", [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: "Lab not found" });
+    const del = await pool.query(
+      "DELETE FROM labs WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM lab_bookings WHERE lab_id=$1)",
+      [req.params.id]
+    );
+    if (!del.rowCount) return res.status(409).json({ error: "This lab has bookings and cannot be deleted. Deactivate it instead." });
+    if (rows[0].admin_user_id) {
+      await pool.query("DELETE FROM users WHERE id=$1 AND role='lab_admin'", [rows[0].admin_user_id])
+        .catch((e) => console.error("[labs] admin user cleanup:", e.message));
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error("[labs] DELETE error:", err.message);
+    res.status(500).json({ error: "Failed to delete lab" });
+  }
+});
+
 module.exports = router;
