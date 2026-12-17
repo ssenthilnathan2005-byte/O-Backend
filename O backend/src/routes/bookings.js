@@ -149,6 +149,10 @@ router.post("/", requireAuth, async (req, res) => {
   if (!doctorId || !date || !session)
     return res.status(400).json({ error: "doctorId, date, and session are required" });
 
+  const todayIST = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < todayIST)
+    return res.status(400).json({ error: "Choose today or a future date" });
+
   const phoneValidation = validateRequiredIndianPhone(phone);
   if (!phoneValidation.ok) {
     return res.status(400).json({ error: phoneValidation.error });
@@ -224,7 +228,8 @@ router.post("/", requireAuth, async (req, res) => {
       if (dupRows[0])
         throw Object.assign(new Error("You already have a booking for this patient in this session"), { status: 409 });
 
-      finalTokenNumber = count + 1;
+      const { rows: maxRows } = await client.query("SELECT COALESCE(MAX(token_number), 0) AS m FROM bookings WHERE session_id=$1 AND token_number<1000", [sessionId]);
+      finalTokenNumber = Number(maxRows[0].m) + 1;
       const bookingYob = birthYearFrom(req.body);
       const bookingYobAge = bookingYob != null ? new Date().getFullYear() - bookingYob : null;
 

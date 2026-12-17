@@ -215,6 +215,7 @@ router.post("/verify", requireAuth, async (req, res) => {
       await client.query("BEGIN");
 
       // Re-check capacity
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [sessionId]);
       const { rows: freshCountRows } = await client.query(
         "SELECT COUNT(*) as c FROM bookings WHERE session_id=$1 AND payment_done=1 AND status!='cancelled'",
         [sessionId]
@@ -235,7 +236,8 @@ router.post("/verify", requireAuth, async (req, res) => {
       if (dupRows[0])
         throw Object.assign(new Error("You already have a booking for this patient in this session."), { status: 409 });
 
-      const tokenNumber = freshCount + 1;
+      const { rows: maxRows } = await client.query("SELECT COALESCE(MAX(token_number), 0) AS m FROM bookings WHERE session_id=$1 AND token_number<1000", [sessionId]);
+      const tokenNumber = Number(maxRows[0].m) + 1;
       const bookingYob = birthYearFrom(req.body);
       const bookingYobAge = bookingYob != null ? new Date().getFullYear() - bookingYob : null;
       const { rows: rateRows } = await client.query("SELECT rate_per_token FROM hospitals WHERE id=$1", [doctor.hospital_id]);

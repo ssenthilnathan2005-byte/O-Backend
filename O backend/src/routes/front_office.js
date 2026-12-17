@@ -419,7 +419,8 @@ router.post("/walkin", fo, async (req, res) => {
 
     const mx = await client.query("SELECT COUNT(*) AS m FROM bookings WHERE session_id=$1 AND payment_done=1 AND status<>'cancelled' AND token_number<1000", [sessionId]);
     if (Number(mx.rows[0].m) >= walkinCapacity(fullDoc, date, session)) throw Object.assign(new Error("This session is fully booked"), { status: 409 });
-    const token = Number(mx.rows[0].m) + 1;
+    const { rows: maxRows } = await client.query("SELECT COALESCE(MAX(token_number), 0) AS m FROM bookings WHERE session_id=$1 AND token_number<1000", [sessionId]);
+      const token = Number(maxRows[0].m) + 1;
     const bookingId = "b_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
 
     await client.query(

@@ -239,6 +239,7 @@ async function toolBookToken(args, user) {
     try {
       await client.query("BEGIN");
 
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [sessionId]);
       const { rows: countRows } = await client.query(
         "SELECT COUNT(*) as c FROM bookings WHERE session_id=$1 AND payment_done=1 AND status!='cancelled'",
         [sessionId]
@@ -259,7 +260,8 @@ async function toolBookToken(args, user) {
         return { error: "You already have a booking in this session" };
       }
 
-      finalTokenNumber = count + 1;
+      const { rows: maxRows } = await client.query("SELECT COALESCE(MAX(token_number), 0) AS m FROM bookings WHERE session_id=$1 AND token_number<1000", [sessionId]);
+      finalTokenNumber = Number(maxRows[0].m) + 1;
 
       await client.query(
         `INSERT INTO bookings
