@@ -9,6 +9,24 @@ const { broadcast } = require("../services/ws");
 const { getSessionCapacity, getSessionTiming } = require("../utils/scheduleCapacity");
 
 const router = express.Router();
+
+// Push "you're next" to the patient now first in line (after a consult is done or a patient is skipped).
+async function notifyNextUp(client, sessionId, tokenNum) {
+  if (tokenNum === null || tokenNum === undefined) return;
+  try {
+    const { rows } = await client.query(
+      "SELECT * FROM bookings WHERE session_id=$1 AND token_number=$2 AND status='confirmed' LIMIT 1",
+      [sessionId, tokenNum]
+    );
+    const b = rows[0];
+    if (!b) return;
+    sendPushToBooking(b, {
+      title: "You're next!",
+      body: "Token #" + tokenNum + " - Dr. " + b.doctor_name + " has finished with the previous patient. Please be ready to go in.",
+      data: { tag: "token-yellow", link: "/patient/track/" + encodeURIComponent(sessionId) + "/" + tokenNum },
+    }).catch(() => {});
+  } catch (_) {}
+}
 const SENTINEL = "__cancelled__";
 
 // Consultation timing (used for real average-consultation-time estimates).
@@ -195,6 +213,7 @@ router.post("/:sessionId/complete", requireDoctorOrAdmin, async (req, res) => {
       if (reds[0] !== undefined) { statuses[reds[0]] = "yellow"; next = reds[0]; }
     }
     await saveState(client, req.params.sessionId, statuses, state.prioritySlots, null, next, state.isClosed);
+    await notifyNextUp(client, req.params.sessionId, next);
 
     // Mark the booking as 'completed' — no refund applicable
     if (completedToken !== null) {
@@ -239,6 +258,7 @@ router.post("/:sessionId/skip", requireDoctorOrAdmin, async (req, res) => {
     }
 
     await saveState(client, req.params.sessionId, statuses, state.prioritySlots, newCurrent, next, state.isClosed);
+    if (newCurrent === null) await notifyNextUp(client, req.params.sessionId, next);
 
     // Mark the skipped patient's booking as 'unvisited' — refund eligible
     if (skippedToken !== null) {

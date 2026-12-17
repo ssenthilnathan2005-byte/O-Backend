@@ -22,6 +22,12 @@ if (!IS_DEV) {
 } else {
   console.warn("[push] FIREBASE_SERVICE_ACCOUNT not set - DEV mode");
 }
+const SITE_URL = (process.env.PUBLIC_SITE_URL || "https://www.doctorbooked.in").replace(/\/+$/, "");
+function absLink(link) {
+  const l = String(link || "/");
+  if (/^https:\/\//i.test(l)) return l;
+  return SITE_URL + (l.startsWith("/") ? l : "/" + l);
+}
 async function removeDeadToken(token) {
   try {
     await pool.query("DELETE FROM fcm_tokens WHERE token=$1", [token]);
@@ -36,7 +42,10 @@ async function sendPushToPatient(patientId, { title, body, data = {} }) {
     console.error("[push] DB read error:", err.message);
     return;
   }
-  if (!rows.length) return;
+  if (!rows.length) {
+    console.log("[push] No device registered for patient " + patientId + " (skipped: " + title + ")");
+    return;
+  }
   if (IS_DEV || !messaging) {
     console.log("[Push/DEV] To patient " + patientId + ": " + title + " - " + body);
     return;
@@ -48,9 +57,14 @@ async function sendPushToPatient(patientId, { title, body, data = {} }) {
     const response = await messaging.sendEachForMulticast({
       tokens,
       notification: { title, body },
+      android: {
+        priority: "high",
+        notification: { channelId: "doctor_booked_default", sound: "default", defaultVibrateTimings: true },
+      },
       webpush: {
+        headers: { Urgency: "high", TTL: "3600" },
         notification: { icon: "/assets/Logo.jpg", badge: "/assets/Logo.jpg" },
-        fcmOptions: { link: data.link || "/" },
+        fcmOptions: { link: absLink(data.link) },
       },
       data: stringData,
     });

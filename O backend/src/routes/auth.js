@@ -257,8 +257,7 @@ router.post(
         return res.json({
           needsPassword: true,
           uhid: user.uhid,
-          name: user.name ? String(user.name).trim().split(/\s+/)[0] : "",
-          phoneHint: user.phone ? "XXXXXX" + String(user.phone).slice(-4) : ""
+          name: user.name ? String(user.name).trim().split(/\s+/)[0] : ""
         });
       }
       const tCompareStart = Date.now();
@@ -756,18 +755,35 @@ router.post(
 );
 
 // ── Reset Password via signed token link ─────────────────────────────────────
+const setupPhoneTries = new Map();
 router.post("/patient/setup-password",
-  [body("uhid").trim().notEmpty(), body("password").notEmpty()],
+  [body("uhid").trim().notEmpty()],
   async (req, res) => {
     if (!validate(req, res)) return;
     const uhid = String(req.body.uhid).trim().toUpperCase();
-    const password = String(req.body.password);
-    if (password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters" });
+    const password = String(req.body.password || "");
+    if (!req.body.check && password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters" });
     try {
       const { rows } = await pool.query("SELECT * FROM users WHERE uhid=$1 AND role='patient'", [uhid]);
       const user = rows[0];
-      if (!user) return res.status(404).json({ error: "Patient not found" });
+      const wrong = "DBID and phone number do not match. Contact your hospital or support.";
+      if (!user) return res.status(403).json({ error: wrong });
       if (user.password) return res.status(409).json({ error: "This account already has a password. Use login instead." });
+      let me = null;
+      try { me = jwt.verify(String(req.headers.authorization || "").replace(/^Bearer /i, ""), SECRET); } catch {}
+      if (!me || me.id !== user.id || me.role !== "patient") {
+        const now = Date.now();
+        let t = setupPhoneTries.get(user.id);
+        if (!t || now - t.at > 3600000) t = { n: 0, at: now };
+        if (t.n >= 5) return res.status(429).json({ error: "Too many wrong tries. Try again after one hour." });
+        const digits = (v) => String(v || "").replace(/\D/g, "").slice(-10);
+        const given = digits(req.body.phone);
+        if (given.length !== 10 || given !== digits(user.phone)) {
+          t.n++; setupPhoneTries.set(user.id, t);
+          return res.status(403).json({ error: wrong });
+        }
+      }
+      if (req.body.check) return res.json({ ok: true });
       const hash = await bcrypt.hash(password, 10);
       await pool.query("UPDATE users SET password=$1 WHERE id=$2", [hash, user.id]);
       const payload = { id: user.id, email: user.email, name: user.name, role: "patient", uhid: user.uhid };
