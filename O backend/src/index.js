@@ -172,6 +172,7 @@ app.use("/api/auth/nurse", nurseRoutes.authRouter);
 app.use("/api/nurses", nurseRoutes.adminRouter);
 app.use("/api/hospitals", hospitalRoutes);
 app.use("/api/doctors",   doctorRoutes);
+app.use("/api/doctors",   require("./routes/wait_time"));
 app.use("/api/bookings", apiCache.cacheGet(120000));
 app.use("/api/bookings",  bookingRoutes);
 app.use("/api/tokens",    tokenRoutes);
