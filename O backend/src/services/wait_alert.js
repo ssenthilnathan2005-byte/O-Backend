@@ -33,6 +33,7 @@ async function checkSession(s) {
       [b.id]
     );
     if (!claim.rowCount) continue;
+    console.log("[wait alert] sending: token", b.token_number, "wait", wait, "session", s.session_id);
     await sendPushToBooking(b, {
       title: "Your turn is close",
       body: "About " + wait + " min left. Token #" + b.token_number + " - Dr. " + b.doctor_name + ". Please be at the clinic.",
