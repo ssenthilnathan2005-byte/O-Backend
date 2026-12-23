@@ -138,7 +138,7 @@ router.get("/:sessionId", async (req, res) => {
 async function requireOwnSession(req, res, next) {
   try {
     const u = req.user;
-    const docId = String(req.params.sessionId || "").split("_")[0];
+    const docId = String(req.params.sessionId || "").split("_").slice(0, -2).join("_");
     if (u.role === "doctor") {
       if (u.doctorId === docId) return next();
       return res.status(403).json({ error: "Not your queue" });
@@ -197,7 +197,7 @@ router.post("/:sessionId/regulate", requireDoctorOrAdmin, requireOwnSession, asy
       const booking = bookingRows[0];
       if (booking) {
         const parts = req.params.sessionId.split("_");
-        const { rows: docRows } = await client.query("SELECT * FROM doctors WHERE id=$1", [parts[0]]);
+        const { rows: docRows } = await client.query("SELECT * FROM doctors WHERE id=$1", [parts.slice(0, -2).join("_")]);
         const doc = docRows[0];
         const hosp = doc ? (await client.query("SELECT name FROM hospitals WHERE id=$1", [doc.hospital_id])).rows[0] : null;
         sendTokenCalled({ phone: booking.phone || booking.uphone, patientName: booking.patient_name, tokenNumber: clicked, doctorName: booking.doctor_name, hospitalName: hosp?.name || "" }).catch(() => {});
