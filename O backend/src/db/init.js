@@ -351,6 +351,7 @@ const MIGRATIONS = [
   "ALTER TABLE bookings ADD COLUMN IF NOT EXISTS late_marked_at TIMESTAMPTZ",
   "ALTER TABLE bookings ADD COLUMN IF NOT EXISTS consult_started_at TIMESTAMPTZ",
   "ALTER TABLE bookings ADD COLUMN IF NOT EXISTS consult_ended_at TIMESTAMPTZ",
+  "ALTER TABLE bookings ADD COLUMN IF NOT EXISTS wait_alert_sent_at TIMESTAMPTZ",
   "CREATE INDEX IF NOT EXISTS idx_bookings_consult_hist ON bookings(doctor_id, consult_ended_at) WHERE consult_ended_at IS NOT NULL",
   `CREATE TABLE IF NOT EXISTS doctor_availability (
     doctor_id           TEXT PRIMARY KEY REFERENCES doctors(id) ON DELETE CASCADE,

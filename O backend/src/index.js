@@ -299,6 +299,7 @@ async function start() {
 
   setupWebSocket(server);
   startScheduler();
+  require("./services/wait_alert").start();
   void expireStaleBookings(); // catch up immediately in case the server was down at midnight
 
   server.maxConnections  = 1000;

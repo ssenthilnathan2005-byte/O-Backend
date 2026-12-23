@@ -20,6 +20,15 @@ async function recentAverage(where, params, limit) {
   return Number(rows[0].n) >= MIN_SAMPLES ? Number(rows[0].avg) / 60 : null;
 }
 
+// 1) this session, 2) doctor's last 30 days, 3) the time the doctor set
+async function averageMinutes(doctorId, sessionId, setMinutes) {
+  let avg = await recentAverage("session_id=$1", [sessionId], 10);
+  if (avg !== null) return { avg, basedOn: "session" };
+  avg = await recentAverage("doctor_id=$1 AND consult_ended_at > now() - interval '30 days'", [doctorId], 30);
+  if (avg !== null) return { avg, basedOn: "history" };
+  return { avg: Number(setMinutes) || 5, basedOn: "default" };
+}
+
 router.get("/:id/wait", async (req, res) => {
   try {
     const doctorId = req.params.id;
@@ -30,17 +39,7 @@ router.get("/:id/wait", async (req, res) => {
     const doc = (await pool.query("SELECT avg_minutes_per_patient FROM doctors WHERE id=$1", [doctorId])).rows[0];
     if (!doc) return res.status(404).json({ error: "Doctor not found" });
 
-    // 1) this session, 2) doctor's last 30 days, 3) the time the doctor set
-    let basedOn = "session";
-    let avg = await recentAverage("session_id=$1", [sessionId], 10);
-    if (avg === null) {
-      basedOn = "history";
-      avg = await recentAverage("doctor_id=$1 AND consult_ended_at > now() - interval '30 days'", [doctorId], 30);
-    }
-    if (avg === null) {
-      basedOn = "default";
-      avg = Number(doc.avg_minutes_per_patient) || 5;
-    }
+    const { avg, basedOn } = await averageMinutes(doctorId, sessionId, doc.avg_minutes_per_patient);
 
     const state = (await pool.query(
       "SELECT current_token, next_token, is_closed FROM token_states WHERE session_id=$1", [sessionId]
@@ -88,4 +87,5 @@ router.get("/:id/wait", async (req, res) => {
   }
 });
 
+router.averageMinutes = averageMinutes;
 module.exports = router;
