@@ -69,7 +69,7 @@ router.get("/", async (req, res) => {
       `SELECT x.id, COALESCE(h.name, x.name) AS name, x.district, x.pincode,
               COALESCE(NULLIF(h.address,''), x.address) AS address,
               COALESCE(NULLIF(h.phone,''), x.phone) AS phone,
-              x.ownership, x.category, x.lat, x.lng, x.loc_approx AS "approx", h.id AS "hospitalId",
+              x.ownership, x.category, x.lat, x.lng, h.id AS "hospitalId",
               ${BOOKABLE} AS bookable, ${distance} AS "distanceKm"
          ${FROM} ${whereSql}
         ORDER BY ${near ? '"distanceKm" ASC NULLS LAST,' : "bookable DESC,"} name ASC, x.id

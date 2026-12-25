@@ -25,17 +25,6 @@ function ensureDirectoryTable() {
         )`);
       await pool.query("CREATE INDEX IF NOT EXISTS idx_directory_district ON directory_hospitals(district)");
       await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS idx_directory_linked ON directory_hospitals(linked_hospital_id) WHERE linked_hospital_id IS NOT NULL");
-      await pool.query("ALTER TABLE directory_hospitals ADD COLUMN IF NOT EXISTS loc_approx BOOLEAN NOT NULL DEFAULT false");
-      // Rows with no GPS get the middle point of their pincode (approximate).
-      try {
-        const pins = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../services/pincodes_tn.json"), "utf8"));
-        const keys = Object.keys(pins);
-        await pool.query(
-          `UPDATE directory_hospitals x SET lat = p.lat, lng = p.lng, loc_approx = true
-             FROM unnest($1::text[], $2::float8[], $3::float8[]) AS p(pin, lat, lng)
-            WHERE x.pincode = p.pin AND x.lat IS NULL AND x.source = 'data.gov.in'`,
-          [keys, keys.map((k) => pins[k][0]), keys.map((k) => pins[k][1])]);
-      } catch (e) { console.error("[directory] pincode locations:", e.message); }
     })().catch((e) => { ready = null; throw e; });
   }
   return ready;
