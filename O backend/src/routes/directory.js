@@ -221,6 +221,45 @@ router.get("/search", async (req, res) => {
 });
 
 // ── Admin: add a listing to Doctor Booked ────────────────────────────────────
+// GET /near?lat=&lng=&radius=&limit=  nearest hospitals with a map point (public)
+router.get("/near", async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(400).json({ error: "lat and lng are required" });
+  }
+  const radius = Math.min(Math.max(Number(req.query.radius) || 25, 1), 200);
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 50);
+  const dLat = radius / 111;
+  const dLng = radius / (111 * Math.max(Math.cos((lat * Math.PI) / 180), 0.01));
+  const DIST = `(6371 * acos(least(1, greatest(-1,
+      cos(radians($1::float8)) * cos(radians(d.lat)) * cos(radians(d.lng) - radians($2::float8))
+      + sin(radians($1::float8)) * sin(radians(d.lat))))))`;
+  try {
+    await ready;
+    const { rows } = await pool.query(
+      `SELECT d.*, bd.avail, bd.total AS bed_total, bd.updated_at AS beds_updated_at,
+              ${DIST} AS dist_km
+         FROM directory_facilities d ${BEDS_LATERAL}
+        WHERE d.facility_type = 'hospital'
+          AND d.lat IS NOT NULL AND d.lng IS NOT NULL
+          AND d.lat BETWEEN $3::float8 AND $4::float8
+          AND d.lng BETWEEN $5::float8 AND $6::float8
+          AND ${DIST} <= $7::float8
+        ORDER BY dist_km ASC, d.id ASC
+        LIMIT $8`,
+      [lat, lng, lat - dLat, lat + dLat, lng - dLng, lng + dLng, radius, limit]);
+    res.set("Cache-Control", "no-store");
+    res.json({
+      radiusKm: radius,
+      items: rows.map((r) => ({ ...toItem(r), distanceKm: Math.round(Number(r.dist_km) * 10) / 10 })),
+    });
+  } catch (e) {
+    console.error("[directory near]", e.message);
+    res.status(500).json({ error: "Could not load nearby hospitals" });
+  }
+});
+
 // GET /:id  one listing with full details and live beds (public)
 router.get("/:id", async (req, res, next) => {
   if (!/^\d+$/.test(req.params.id)) return next();
