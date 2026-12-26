@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 // India hospital / blood bank directory (government open data) linked to Doctor Booked hospitals.
 //   GET    /api/directory/meta                 counts per state (public)
 //   GET    /api/directory/districts            districts of a state (public)
@@ -221,6 +221,24 @@ router.get("/search", async (req, res) => {
 });
 
 // ── Admin: add a listing to Doctor Booked ────────────────────────────────────
+// GET /:id  one listing with full details and live beds (public)
+router.get("/:id", async (req, res, next) => {
+  if (!/^\d+$/.test(req.params.id)) return next();
+  try {
+    await ready;
+    const { rows } = await pool.query(
+      `SELECT d.*, bd.avail, bd.total AS bed_total, bd.updated_at AS beds_updated_at
+         FROM directory_facilities d ${BEDS_LATERAL}
+        WHERE d.id = $1`, [Number(req.params.id)]);
+    if (!rows[0]) return res.status(404).json({ error: "Listing not found" });
+    res.set("Cache-Control", "no-store");
+    res.json(toItem(rows[0]));
+  } catch (e) {
+    console.error("[directory detail]", e.message);
+    res.status(500).json({ error: "Could not load listing" });
+  }
+});
+
 router.post("/:id/add-to-platform", requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid id" });
