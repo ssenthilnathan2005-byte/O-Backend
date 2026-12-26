@@ -15,4 +15,5 @@ function staticCache(req, res, next) {
   };
   next();
 }
+staticCache.clear = () => _sc.clear();
 module.exports = staticCache;

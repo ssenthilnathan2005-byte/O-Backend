@@ -557,4 +557,5 @@ router.delete("/:id", requireFounderOrAdmin, async (req, res) => {
   }
 });
 
+router.invalidateHospitalCache = invalidateHospitalCache;
 module.exports = router;
