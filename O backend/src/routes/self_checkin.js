@@ -24,30 +24,6 @@ function metres(a1, o1, a2, o2) {
 const MINE = "(b.patient_id=$1 OR b.for_user_id=$1) AND d.hospital_id=$2 AND b.date=$3 AND b.status='confirmed' AND b.archived=FALSE";
 
 router.get("/site", only("hospital_admin"), wrap(async (req, res) => {
-  const s = (await pool.query("SELECT latitude, longitude FROM self_checkin_sites WHERE hospital_id=$1", [req.user.hospitalId])).rows[0];
-  res.json({ hospitalId: req.user.hospitalId, saved: !!s });
-}));
-router.put("/site", only("hospital_admin"), wrap(async (req, res) => {
-  const lat = Number(req.body.lat), lng = Number(req.body.lng);
-  if (!okCoords(lat, lng)) return res.status(400).json({ error: "Invalid location" });
-  await pool.query("INSERT INTO self_checkin_sites (hospital_id, latitude, longitude) VALUES ($1,$2,$3) ON CONFLICT (hospital_id) DO UPDATE SET latitude=$2, longitude=$3, updated_at=now()", [req.user.hospitalId, lat, lng]);
-  res.json({ ok: true });
-}));
-
-router.get("/:hid", only("patient"), wrap(async (req, res) => {
-  const h = (await pool.query("SELECT name FROM hospitals WHERE id=$1", [req.params.hid])).rows[0];
-  if (!h) return res.status(404).json({ error: "Hospital not found" });
-  const { rows } = await pool.query("SELECT b.id, b.patient_name, b.doctor_name, b.session, b.token_number, b.checked_in_at FROM bookings b JOIN doctors d ON d.id=b.doctor_id WHERE " + MINE + " ORDER BY b.token_number", [req.user.id, req.params.hid, todayIST()]);
-  res.set("Cache-Control", "no-store");
-  res.json({ hospital: h.name, bookings: rows });
-}));
-
-router.post("/:hid", only("patient"), wrap(async (req, res) => {
-  const s = (await pool.query("SELECT latitude, longitude FROM self_checkin_sites WHERE hospital_id=$1", [req.params.hid])).rows[0];
-  if (!s) return res.status(409).json({ error: "Self check-in is not set up here. Please go to the front office." });
-  const lat = Number(req.body.lat), lng = Number(req.body.lng), acc = Math.min(Math.max(Number(req.body.accuracy) || 0, 0), 100);
-  if (!okCoords(lat, lng) || metres(lat, lng, s.latitude, s.longitude) - acc > 200)
-    return res.status(403).json({ error: "You do not seem to be at the hospital. Please go to the front office." });
   const r = await pool.query("UPDATE bookings b SET checked_in_at=COALESCE(b.checked_in_at, now()), checked_in_by=COALESCE(b.checked_in_by,'self') FROM doctors d WHERE d.id=b.doctor_id AND " + MINE + " AND b.id=$4", [req.user.id, req.params.hid, todayIST(), String(req.body.bookingId || "")]);
   if (!r.rowCount) return res.status(404).json({ error: "No booking today" });
   res.json({ ok: true });
