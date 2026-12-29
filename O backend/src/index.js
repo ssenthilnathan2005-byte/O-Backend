@@ -181,6 +181,7 @@ app.use("/api/patients",  patientRoutes);
 app.use("/api/family-members", require("./routes/family_members"));
 app.use("/api/reviews", require("./routes/reviews"));
 app.use("/api/recovery", require("./routes/recovery_checkin"));
+app.use("/api/self-checkin", require("./routes/self_checkin"));
 app.use("/api/payments",  paymentRoutes);
 app.use("/api/push", pushRoutes);
 app.use("/api/care", require("./routes/care"));
