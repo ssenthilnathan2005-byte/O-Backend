@@ -989,6 +989,8 @@ router.post("/hospital/set-password", async (req, res) => {
     const { rows: _fu_h } = await pool.query("SELECT first_login FROM users WHERE id=$1", [hospital.admin_user_id]);
     if (!_fu_h[0] || _fu_h[0].first_login !== 1) return res.status(403).json({ error: "Password already set. Please log in." });
 
+    if (!(await require("../utils/setupCode").consume(hospital.admin_user_id, req.body.setupCode))) return res.status(403).json({ error: "Wrong or expired setup code. Ask DoctorBooked for a new one." });
+
     const hash = await bcrypt.hash(newPassword, 10);
     await pool.query("UPDATE users SET password=$1, first_login=0 WHERE id=$2", [hash, hospital.admin_user_id]);
     await syncPassword({ type: "hospital_admin", id: hospital.admin_user_id, hospitalId: hospital.id, plain: String(newPassword), action: "first-login", actorId: hospital.admin_user_id });
@@ -1043,6 +1045,8 @@ router.post("/lab/set-password", async (req, res) => {
     if (!lab || !lab.admin_user_id) return res.status(404).json({ error: "Lab not found" });
     const { rows: _fu_l } = await pool.query("SELECT first_login FROM users WHERE id=$1", [lab.admin_user_id]);
     if (!_fu_l[0] || _fu_l[0].first_login !== 1) return res.status(403).json({ error: "Password already set. Please log in." });
+
+    if (!(await require("../utils/setupCode").consume(lab.admin_user_id, req.body.setupCode))) return res.status(403).json({ error: "Wrong or expired setup code. Ask DoctorBooked for a new one." });
 
     const hash = await bcrypt.hash(newPassword, 10);
     await pool.query("UPDATE users SET password=$1, first_login=0 WHERE id=$2", [hash, lab.admin_user_id]);

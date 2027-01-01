@@ -324,7 +324,8 @@ router.post("/:id/reset-login", requireAdmin, async (req, res) => {
 
     const { rows } = await pool.query("SELECT login_id, admin_user_id FROM hospitals WHERE id=$1", [hospital.id]);
     invalidateHospitalCache();
-    res.json({ loginId: rows[0].login_id, hasAdminAccount: !!rows[0].admin_user_id });
+    const setupCode = rows[0].admin_user_id ? await require("../utils/setupCode").issue(rows[0].admin_user_id) : null;
+    res.json({ loginId: rows[0].login_id, hasAdminAccount: !!rows[0].admin_user_id, setupCode });
   } catch (err) {
     console.error("[hospitals reset-login]", err.message);
     res.status(500).json({ error: err.message });
