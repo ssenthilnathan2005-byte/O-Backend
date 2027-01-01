@@ -82,9 +82,7 @@ function requireAuth(req, res, next) {
       doctorActiveCheck(req, res, () => staffActiveCheck(req, res, () => hospitalAdminPlanCheck(req, res, next)));
     }).catch((e) => {
       console.warn("[auth] blacklist check failed:", e.message);
-      req.user = decoded;
-      req.tokenHash = tokenHash;
-      doctorActiveCheck(req, res, () => staffActiveCheck(req, res, () => hospitalAdminPlanCheck(req, res, next)));
+      res.status(503).json({ error: "Could not verify your session. Please try again." });
     });
     return;
   } catch (err) {
