@@ -213,7 +213,7 @@ router.post("/replace-doctor", requireAuth, adminOnly, async (req, res) => {
       "INSERT INTO doctors (id, hospital_id, code, name, specialty, phone, bio, photo, price, consultation_fee, tokens_per_session, walk_in_interval, sessions, session_timings, schedule_config, is_available, years_of_experience, education, languages, doctor_fee, avg_minutes_per_patient) " +
       "SELECT $1::text, hospital_id, $2::text, $3::text, COALESCE($4::text, specialty), $5::text, '', NULL, price, consultation_fee, tokens_per_session, walk_in_interval, sessions, session_timings, schedule_config, 1, '', '', NULL, doctor_fee, avg_minutes_per_patient FROM doctors WHERE id=$6",
       [newId, old.code, nm, b.specialty ? String(b.specialty).trim() : null, pw, old.id]);
-    await client.query("UPDATE doctors SET password=$1, phone=NULL WHERE id=$2", [pw, newId]);
+    await client.query("UPDATE doctors SET password=$1, phone=NULL WHERE id=$2", [await (async (p) => p ? require("bcrypt").hash(String(p).trim(), 10) : p)(pw), newId]);
     await syncPassword({ type: "doctor", id: newId, hospitalId: hospitalId, plain: pw, action: "create", actorId: req.user && req.user.id });
     let newHr = (await client.query("UPDATE hospital_staff SET join_date=$1 WHERE login_type='doctor' AND login_id=$2 RETURNING *", [when, newId])).rows[0] || null;
     if (!newHr) {

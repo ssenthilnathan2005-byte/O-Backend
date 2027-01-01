@@ -91,7 +91,7 @@ async function createLoginForStaff(client, staff, opts) {
           `INSERT INTO doctors (id, hospital_id, code, name, specialty, phone, bio, price, consultation_fee, tokens_per_session, sessions, is_available, years_of_experience, education)
            VALUES ($1,$2,$3,$4,$5,$6,'',10,10,20,'morning,afternoon',1,$7,$8)`,
           [loginId, hid, code, name, spec, phone, String(staff.experience || ""), String(staff.qualification || "")]);
-        await client.query("UPDATE doctors SET password=$1 WHERE id=$2", [plain, loginId]);
+        await client.query("UPDATE doctors SET password=$1 WHERE id=$2", [await (async (p) => p ? require("bcrypt").hash(String(p).trim(), 10) : p)(plain), loginId]);
       }
       await client.query("RELEASE SAVEPOINT login_try");
       break;
