@@ -30,7 +30,7 @@ const MIGRATION = `
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (source, source_ref)
   );
-  ALTER TABLE directory_facilities ADD COLUMN IF NOT EXISTS platform_hospital_id TEXT;
+  ALTER TABLE directory_facilities ADD COLUMN IF NOT EXISTS platform_hospital_id TEXT; ALTER TABLE directory_facilities ADD COLUMN IF NOT EXISTS working_hours TEXT, ADD COLUMN IF NOT EXISTS rating NUMERIC, ADD COLUMN IF NOT EXISTS rating_count INTEGER, ADD COLUMN IF NOT EXISTS speciality TEXT, ADD COLUMN IF NOT EXISTS tier TEXT, ADD COLUMN IF NOT EXISTS google_place_id TEXT;
   CREATE UNIQUE INDEX IF NOT EXISTS uq_dirfac_platform ON directory_facilities (platform_hospital_id) WHERE platform_hospital_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_dirfac_type_state_district ON directory_facilities (facility_type, state, district);
   CREATE INDEX IF NOT EXISTS idx_dirfac_pincode ON directory_facilities (pincode);
@@ -96,8 +96,12 @@ function toItem(r) {
     website: r.website,
     lat: r.lat,
     lng: r.lng,
-    specialties: r.specialties,
+    specialties: r.speciality || r.specialties,
     facilities: r.facilities,
+    workingHours: r.working_hours || null,
+    rating: r.rating != null ? Number(r.rating) : null,
+    ratingCount: r.rating_count != null ? Number(r.rating_count) : null,
+    tier: r.tier || null,
     totalBeds: r.total_beds,            // static number from government data (rarely filled)
     onPlatform,
     hospitalId: r.platform_hospital_id || null,
@@ -203,7 +207,7 @@ router.get("/search", async (req, res) => {
              d.state, d.district, d.pincode, d.phone, d.emergency_phone, d.ambulance_phone,
              d.email, d.website, d.lat, d.lng,
              left(d.specialties, 400) AS specialties, left(d.facilities, 400) AS facilities,
-             d.total_beds, d.platform_hospital_id,
+             d.total_beds, d.platform_hospital_id, d.working_hours, d.rating, d.rating_count, d.speciality, d.tier,
              bd.avail, bd.total AS bed_total, bd.updated_at AS beds_updated_at,
              COUNT(*) OVER() AS full_count
         FROM directory_facilities d ${BEDS_LATERAL}
