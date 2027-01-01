@@ -25,7 +25,7 @@ const UHID_RE = /^DB\d{2,}$/i;
 const SECRET = require("../utils/secrets").JWT_SECRET;
 const EXPIRES = process.env.JWT_EXPIRES_IN || "7d";
 // Patients stay logged in until they log out themselves (staff logins keep EXPIRES).
-const PATIENT_EXPIRES = process.env.PATIENT_JWT_EXPIRES_IN || "3650d";
+const PATIENT_EXPIRES = process.env.PATIENT_JWT_EXPIRES_IN || "30d";
 const ADMIN_CODE = process.env.ADMIN_CODE || "ADMIN-001";
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
 const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:5173";
