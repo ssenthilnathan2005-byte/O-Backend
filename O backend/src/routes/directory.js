@@ -210,6 +210,7 @@ router.get("/search", async (req, res) => {
     const openNow = req.query.openNow === "1";
     const uLat = Number(req.query.lat), uLng = Number(req.query.lng);
     const hasUser = req.query.lat !== undefined && req.query.lng !== undefined && Number.isFinite(uLat) && Number.isFinite(uLng);
+    const radius = Math.min(Math.max(Number(req.query.radius) || 0, 0), 50);
     const bigMode = openNow || hasUser;
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const page = Math.min(500, Math.max(1, parseInt(req.query.page, 10) || 1));
@@ -234,6 +235,14 @@ router.get("/search", async (req, res) => {
       params.push("\\m(" + speciality + ")");
       const sp = "$" + params.length;
       where.push(`(d.speciality ~* ${sp} OR d.specialties ~* ${sp})`);
+    }
+    if (hasUser && radius) {
+      const dLat = radius / 111;
+      const dLng = radius / (111 * Math.max(Math.cos((uLat * Math.PI) / 180), 0.01));
+      add("d.lat >= ?", uLat - dLat);
+      add("d.lat <= ?", uLat + dLat);
+      add("d.lng >= ?", uLng - dLng);
+      add("d.lng <= ?", uLng + dLng);
     }
     if (onPlatform) where.push("d.platform_hospital_id IS NOT NULL");
     if (hasBeds) where.push("COALESCE(bd.avail, 0) > 0");
@@ -266,6 +275,7 @@ router.get("/search", async (req, res) => {
           const a = Math.sin(rad(r.lat - uLat) / 2) ** 2 + Math.cos(rad(uLat)) * Math.cos(rad(r.lat)) * Math.sin(rad(r.lng - uLng) / 2) ** 2;
           r._dist = 12742 * Math.asin(Math.sqrt(a));
         }
+        if (radius) list = list.filter((r) => r._dist != null && r._dist <= radius);
         list.sort((a, b) => ((a._dist == null) - (b._dist == null)) || ((a._dist || 0) - (b._dist || 0)) || String(a.name).localeCompare(String(b.name)));
       }
       total = list.length;
