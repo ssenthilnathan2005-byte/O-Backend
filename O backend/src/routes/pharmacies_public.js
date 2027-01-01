@@ -61,7 +61,7 @@ router.post("/:id/enquire", async (req, res) => {
 });
 
 // PATCH /pharmacies/:id/toggle-active (admin only)
-router.patch("/:id/toggle-active", async (req, res) => {
+router.patch("/:id/toggle-active", require("../middleware/auth").requireAdmin, async (req, res) => {
   try {
     const jwt = require("jsonwebtoken");
     const header = req.headers.authorization || "";
@@ -78,7 +78,7 @@ router.patch("/:id/toggle-active", async (req, res) => {
 });
 
 // GET /pharmacies/:id/enquiries-admin (admin only)
-router.get("/:id/enquiries-admin", async (req, res) => {
+router.get("/:id/enquiries-admin", require("../middleware/auth").requireAdmin, async (req, res) => {
   try {
     const jwt = require("jsonwebtoken");
     const header = req.headers.authorization || "";
