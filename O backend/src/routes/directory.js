@@ -75,6 +75,33 @@ function phonesOf(raw) {
   return [...new Set(String(raw).split(/[\/,;]/).map((s) => s.trim()).filter((s) => s.replace(/\D/g, "").length >= 6))];
 }
 
+// India time helpers for the "open now" filter.
+function istMinutes() {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date());
+  const g = (t) => Number((p.find((x) => x.type === t) || {}).value || 0);
+  return (g("hour") % 24) * 60 + g("minute");
+}
+// true = open now, false = closed now, null = hours not known
+function isOpenNow(text, now) {
+  if (!text) return null;
+  const s = String(text).toLowerCase();
+  if (/24\s*(h|hr|hrs|hour|hours)\b|open 24|always open/.test(s)) return true;
+  const re = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|\u2013|\u2014|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/g;
+  const to24 = (h, ap) => (ap === "pm" ? (h % 12) + 12 : ap === "am" ? h % 12 : h);
+  let m, found = false;
+  while ((m = re.exec(s))) {
+    found = true;
+    const ap2 = m[6];
+    let ap1 = m[3] || ap2;
+    const b = to24(+m[4], ap2) * 60 + +(m[5] || 0);
+    let a = to24(+m[1], ap1) * 60 + +(m[2] || 0);
+    if (!m[3] && ap2 === "pm" && a > b) a = to24(+m[1], "am") * 60 + +(m[2] || 0);
+    const inside = a <= b ? now >= a && now < b : now >= a || now < b;
+    if (inside) return true;
+  }
+  return found ? false : null;
+}
+
 function toItem(r) {
   const onPlatform = !!r.platform_hospital_id;
   const total = r.bed_total != null ? Number(r.bed_total) : 0;
@@ -179,6 +206,11 @@ router.get("/search", async (req, res) => {
     const pincode = String(req.query.pincode || "").replace(/\D/g, "").slice(0, 6);
     const onPlatform = req.query.onPlatform === "1";
     const hasBeds = req.query.hasBeds === "1";
+    const speciality = String(req.query.speciality || "").replace(/[^a-z| ]/gi, "").slice(0, 60);
+    const openNow = req.query.openNow === "1";
+    const uLat = Number(req.query.lat), uLng = Number(req.query.lng);
+    const hasUser = req.query.lat !== undefined && req.query.lng !== undefined && Number.isFinite(uLat) && Number.isFinite(uLng);
+    const bigMode = openNow || hasUser;
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const page = Math.min(500, Math.max(1, parseInt(req.query.page, 10) || 1));
 
@@ -198,10 +230,15 @@ router.get("/search", async (req, res) => {
         where.push(`(d.name ILIKE ${n} OR d.address ILIKE ${n} OR d.district ILIKE ${n})`);
       }
     }
+    if (speciality) {
+      params.push("\\m(" + speciality + ")");
+      const sp = "$" + params.length;
+      where.push(`(d.speciality ~* ${sp} OR d.specialties ~* ${sp})`);
+    }
     if (onPlatform) where.push("d.platform_hospital_id IS NOT NULL");
     if (hasBeds) where.push("COALESCE(bd.avail, 0) > 0");
 
-    params.push(limit, (page - 1) * limit);
+    params.push(bigMode ? 2000 : limit, bigMode ? 0 : (page - 1) * limit);
     const sql = `
       SELECT d.id, d.facility_type, d.name, d.category, d.care_type, d.systems_of_medicine, d.address,
              d.state, d.district, d.pincode, d.phone, d.emergency_phone, d.ambulance_phone,
@@ -215,9 +252,27 @@ router.get("/search", async (req, res) => {
        ORDER BY (d.platform_hospital_id IS NOT NULL) DESC, d.name ASC, d.id ASC
        LIMIT $${params.length - 1} OFFSET $${params.length}`;
     const { rows } = await pool.query(sql, params);
-    const total = rows.length ? Number(rows[0].full_count) : 0;
+    let list = rows;
+    let total = rows.length ? Number(rows[0].full_count) : 0;
+    if (bigMode) {
+      if (openNow) {
+        const nowMin = istMinutes();
+        list = list.filter((r) => isOpenNow(r.working_hours, nowMin) !== false);
+      }
+      if (hasUser) {
+        const rad = (x) => (x * Math.PI) / 180;
+        for (const r of list) {
+          if (r.lat == null || r.lng == null) { r._dist = null; continue; }
+          const a = Math.sin(rad(r.lat - uLat) / 2) ** 2 + Math.cos(rad(uLat)) * Math.cos(rad(r.lat)) * Math.sin(rad(r.lng - uLng) / 2) ** 2;
+          r._dist = 12742 * Math.asin(Math.sqrt(a));
+        }
+        list.sort((a, b) => ((a._dist == null) - (b._dist == null)) || ((a._dist || 0) - (b._dist || 0)) || String(a.name).localeCompare(String(b.name)));
+      }
+      total = list.length;
+      list = list.slice((page - 1) * limit, page * limit);
+    }
     res.set("Cache-Control", "no-store");
-    res.json({ total, page, limit, items: rows.map(toItem) });
+    res.json({ total, page, limit, items: list.map((r) => ({ ...toItem(r), distanceKm: r._dist != null ? Math.round(r._dist * 10) / 10 : undefined })) });
   } catch (e) {
     console.error("[directory search]", e.message);
     res.status(500).json({ error: "Search failed" });
