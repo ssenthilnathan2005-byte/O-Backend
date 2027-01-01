@@ -132,7 +132,7 @@ router.post(
       console.log(`[TIMING signup] validate+parse: ${tHashStart - t0}ms | bcrypt.hash: ${tHashEnd - tHashStart}ms`);
 
       // ── Phone-only signup ────────────────────────────────────────────────
-      if (!rawEmail && rawPhone) {
+      if (rawPhone) {
         const normPhone = normalisePhone(rawPhone);
         if (!/^91\d{10}$/.test(normPhone)) {
           return res.status(400).json({ error: "Please enter a valid 10-digit Indian mobile number." });
@@ -162,6 +162,7 @@ router.post(
       }
 
       // ── Email signup ─────────────────────────────────────────────────────
+      return res.status(400).json({ error: "Email signup is closed. Use Google sign-in or your mobile number." });
       if (!isGmailAddress(rawEmail)) {
         return res.status(400).json({ error: "Please use a Gmail address." });
       }
