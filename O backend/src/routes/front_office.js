@@ -404,6 +404,10 @@ router.post("/walkin", fo, async (req, res) => {
       patientId = acc.id; uhid = acc.uhid; name = acc.name || name;
       if (area) await client.query("UPDATE users SET area=$1 WHERE id=$2 AND (area IS NULL OR area='')", [area, acc.id]);
     } else {
+      if (!phone && !b.confirmNew) {
+        const sameName = await client.query("SELECT 1 FROM bookings WHERE session_id=$1 AND lower(patient_name)=lower($2) AND phone IS NULL AND status<>'cancelled' AND booking_source='front_desk' LIMIT 1", [sessionId, name]);
+        if (sameName.rows.length) throw bad(409, "A patient with this name already has a token in this session. Register as a different person?");
+      }
       if (phone && !b.confirmNew) {
         const sim = await client.query("SELECT u.uhid FROM bookings b JOIN users u ON u.id=b.patient_id WHERE u.walkin_hospital_id=$1 AND b.phone=$2 AND lower(b.patient_name)=lower($3) LIMIT 1", [hid, phone, name]);
         if (sim.rows.length) throw bad(409, "A patient with this name and phone is already registered" + (sim.rows[0].uhid ? " (UHID " + sim.rows[0].uhid + ")" : "") + ". Register as a different person?");
