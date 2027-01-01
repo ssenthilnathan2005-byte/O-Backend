@@ -693,17 +693,7 @@ router.post(
 );
 
 // ── Verify token ─────────────────────────────────────────────────────────────
-router.get("/me", (req, res) => {
-  const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
-  if (!token) return res.status(401).json({ error: "No token" });
-
-  try {
-    return res.json({ user: jwt.verify(token, SECRET) });
-  } catch {
-    return res.status(401).json({ error: "Invalid or expired token" });
-  }
-});
+router.get("/me", requireAuth, (req, res) => res.json({ user: req.user }));
 
 // ── Forgot Password: send reset email via Resend ─────────────────────────────
 router.post(
