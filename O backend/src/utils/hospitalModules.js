@@ -56,7 +56,7 @@ function ensureColumn() {
 }
 ensureColumn();
 
-// Returns an array of enabled module keys. Fails open (all on) if the lookup breaks.
+// Returns an array of enabled module keys. Fails closed: throws if the lookup breaks.
 async function getHospitalModules(hospitalId) {
   if (!hospitalId) return ALL;
   const key = "modules:" + hospitalId;
@@ -66,13 +66,13 @@ async function getHospitalModules(hospitalId) {
     await ensureColumn();
     const { pool } = require("../db/init");
     const { rows } = await pool.query("SELECT hospital_type, modules FROM hospitals WHERE id=$1", [hospitalId]);
-    if (!rows[0]) return ALL;
+    if (!rows[0]) return [];
     const mods = resolveModules(rows[0].hospital_type, rows[0].modules);
     cache.set(key, mods, 60 * 1000);
     return mods;
   } catch (e) {
     console.error("[hospitalModules]", e.message);
-    return ALL;
+    throw e;
   }
 }
 function clearModulesCache(hospitalId) { try { cache.clear("modules:" + hospitalId); } catch (_) {} }

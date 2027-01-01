@@ -1,6 +1,6 @@
 "use strict";
 // One place that blocks a switched-off hospital module on the server (hospital staff tokens only).
-// Doctors, patients, owners and tokenless/public calls pass through; failures fail open.
+// Doctors, patients, owners and tokenless/public calls pass through; if the module check itself fails, hospital staff get a 503.
 const { requireModule } = require("./module");
 
 const MAP = {

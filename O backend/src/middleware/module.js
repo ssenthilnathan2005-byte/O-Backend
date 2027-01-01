@@ -20,7 +20,7 @@ function makeModuleGuard(getModules) {
         return res.status(403).json({ error: "This module is not enabled for your hospital.", code: "MODULE_DISABLED", module: mod });
       } catch (e) {
         console.error("[module guard]", e.message);
-        return next();
+        return res.status(503).json({ error: "Could not check module access. Please try again.", code: "MODULE_CHECK_FAILED" });
       }
     };
   };
