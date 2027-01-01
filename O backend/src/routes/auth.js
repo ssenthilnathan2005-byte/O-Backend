@@ -528,9 +528,9 @@ router.post(
       if (!doctor) {
         return res.status(401).json({ error: "Invalid access code. Please check with your admin." });
       }
-      const _stored = String(doctor.password || doctor.phone || "").trim();
+      const _stored = String(doctor.password || "").trim();
       if (!_stored) {
-        return res.status(401).json({ error: "No phone number set for this doctor. Contact admin." });
+        return res.status(401).json({ error: "No password set. Ask your hospital admin." });
       }
       if (!(_stored.startsWith("$2") ? await bcrypt.compare(String(phone || "").trim(), _stored) : String(phone || "").trim() === _stored)) {
         return res

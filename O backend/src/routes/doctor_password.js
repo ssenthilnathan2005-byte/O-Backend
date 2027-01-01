@@ -42,7 +42,7 @@ router.post("/password", async (req, res) => {
     if (!d || d.is_active === 0) return res.status(404).json({ error: "Doctor account not found" });
 
     // Same rule the doctor login uses: stored password (bcrypt or old plain value), else the phone number.
-    const stored = String(d.password || d.phone || "").trim();
+    const stored = String(d.password || "").trim();
     const ok = stored.startsWith("$2") ? await bcrypt.compare(cur, stored) : cur === stored;
     if (!ok) { recent(id).push(Date.now()); return res.status(401).json({ error: "Current password is incorrect" }); }
 
