@@ -853,6 +853,9 @@ router.post("/patient/reset-password-by-token", async (req, res) => {
       return res.status(400).json({ error: "Invalid reset token." });
     }
 
+    if (await require("../middleware/auth").issuedBeforePasswordChange("users", decoded.id, decoded.iat))
+      return res.status(400).json({ error: "Reset link is invalid or expired." });
+
     const hash = await bcrypt.hash(newPassword, 10);
     await pool.query("UPDATE users SET password=$1 WHERE id=$2", [hash, decoded.id]);
 

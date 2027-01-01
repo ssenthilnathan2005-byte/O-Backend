@@ -63,6 +63,36 @@ function hospitalAdminPlanCheck(req, res, next) {
   );
 }
 
+// A token issued before the account's last password change is no longer valid.
+const _pwAt = new Map();
+async function issuedBeforePasswordChange(table, id, iat) {
+  const { pool } = require("../db/init");
+  try {
+    const r = await pool.query("SELECT floor(extract(epoch FROM password_changed_at)) AS at FROM " + table + " WHERE id=$1", [id]);
+    return !!(r.rows[0] && r.rows[0].at !== null && Number(iat || 0) < Number(r.rows[0].at));
+  } catch (e) {
+    if (e.code === "42703" || e.code === "42P01") return false; // tracking column not created yet
+    throw e;
+  }
+}
+function passwordChangeCheck(req, res, next) {
+  const u = req.user;
+  const field = Object.keys(_STAFF_TABLES).find((f) => u[f]);
+  let table, id;
+  if (field) { table = _STAFF_TABLES[field]; id = u[field]; }
+  else if (u.role === "doctor") { table = "doctors"; id = u.doctorId; }
+  else if (["patient", "hospital_admin", "lab_admin"].includes(u.role)) { table = "users"; id = u.id; }
+  if (!id) return next();
+  const done = (old) => old ? res.status(401).json({ error: "Your password was changed. Please log in again." }) : next();
+  const key = table + ":" + id + ":" + u.iat;
+  const hit = _pwAt.get(key);
+  if (hit && Date.now() - hit.t < 15000) return done(hit.old);
+  issuedBeforePasswordChange(table, id, u.iat).then(
+    (old) => { if (_pwAt.size > 5000) _pwAt.clear(); _pwAt.set(key, { old, t: Date.now() }); done(old); },
+    (e) => { console.warn("[auth] password change check:", e.message); res.status(503).json({ error: "Could not verify your session. Please try again." }); }
+  );
+}
+
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
   const token  = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
@@ -79,7 +109,7 @@ function requireAuth(req, res, next) {
       if (r.rows.length) return res.status(401).json({ error: "Session ended. Please log in again." });
       req.user = decoded;
       req.tokenHash = tokenHash;
-      doctorActiveCheck(req, res, () => staffActiveCheck(req, res, () => hospitalAdminPlanCheck(req, res, next)));
+      doctorActiveCheck(req, res, () => staffActiveCheck(req, res, () => hospitalAdminPlanCheck(req, res, () => passwordChangeCheck(req, res, next))));
     }).catch((e) => {
       console.warn("[auth] blacklist check failed:", e.message);
       res.status(503).json({ error: "Could not verify your session. Please try again." });
@@ -151,3 +181,4 @@ module.exports = {
   requireAuth, requireAdmin, requireDoctor, requireDoctorOrAdmin, requireAdminOrHospitalAdmin,
   requirePharmacy, requirePharmacyOrAdmin,
 };
+module.exports.issuedBeforePasswordChange = issuedBeforePasswordChange;
