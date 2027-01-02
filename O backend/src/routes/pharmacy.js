@@ -90,6 +90,11 @@ router.post("/", requireAuth, async (req, res) => {
   try {
     if (req.user.role !== "doctor" && req.user.role !== "admin")
       return res.status(403).json({ error: "Only doctors can create prescriptions" });
+    const own = await pool.query("SELECT b.patient_id, b.patient_name, b.doctor_id, COALESCE(b.doctor_name, d.name) AS doctor_name, d.hospital_id, h.name AS hospital_name FROM bookings b JOIN doctors d ON d.id=b.doctor_id JOIN hospitals h ON h.id=d.hospital_id WHERE b.id=$1", [String(req.body.bookingId || "")]);
+    const bk = own.rows[0];
+    if (!bk) return res.status(404).json({ error: "Booking not found" });
+    if (req.user.role === "doctor" && bk.doctor_id !== req.user.doctorId) return res.status(403).json({ error: "This booking is not yours" });
+    Object.assign(req.body, { doctorId: bk.doctor_id, doctorName: bk.doctor_name, patientId: bk.patient_id, patientName: bk.patient_name || "Walk-in", hospitalId: bk.hospital_id, hospitalName: bk.hospital_name });
     const { bookingId, doctorId, doctorName, patientId, patientName,
             hospitalId, hospitalName, items = [], notes = "" } = req.body;
     const diagnosis = typeof req.body.diagnosis === "string" ? (req.body.diagnosis.trim().slice(0, 500) || null) : null;
@@ -184,7 +189,7 @@ router.post("/inward/:inwardId", requireAuth, requireAnyPerm("beds_wards", "ipd_
       `INSERT INTO prescriptions
         (id, booking_id, doctor_id, doctor_name, patient_id, patient_name,
          hospital_id, hospital_name, items, notes, status, diagnosis, diagnosis_code, patient_type, inward_id)
-       VALUES ($1,NULL,(SELECT id FROM doctors WHERE id=$2),$3,(SELECT id FROM users WHERE id=$4),$5,$6,$7,$8,$9,'pending',$10,$11,'IP',$12)
+       VALUES ($1,NULL,(SELECT id FROM doctors WHERE id=$2 AND hospital_id=$6),$3,(SELECT id FROM users WHERE id=$4),$5,$6,$7,$8,$9,'pending',$10,$11,'IP',$12)
        RETURNING *`,
       [id, doctorId || null, String(doctorName).trim(), patientId, p.patient_name || "",
        hospitalId, hospitalName, JSON.stringify(items), notes, diagnosis, diagnosisCode, p.id]
