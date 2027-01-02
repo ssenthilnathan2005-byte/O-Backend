@@ -29,8 +29,9 @@ router.get("/patient-history/:patientId", requireDoctor, async (req, res) => {
         WHERE b.patient_id = $1
           AND b.status = 'completed'
           AND ($2::text IS NULL OR b.id <> $2)
+          AND b.doctor_id IN (SELECT id FROM doctors WHERE hospital_id = (SELECT hospital_id FROM doctors WHERE id = $3))
         ORDER BY b.date DESC, b.created_at DESC`,
-      [patientId, exclude]
+      [patientId, exclude, doctorId]
     );
 
     const visits = rows.map((r) => {
