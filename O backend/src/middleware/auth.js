@@ -74,7 +74,6 @@ async function issuedBeforePasswordChange(table, id, iat) {
     const r = await pool.query("SELECT floor(extract(epoch FROM password_changed_at)) AS at FROM " + table + " WHERE id=$1", [id]);
     return !!(r.rows[0] && r.rows[0].at !== null && Number(iat || 0) < Number(r.rows[0].at));
   } catch (e) {
-    if (e.code === "42703" || e.code === "42P01") return false; // tracking column not created yet
     throw e;
   }
 }
