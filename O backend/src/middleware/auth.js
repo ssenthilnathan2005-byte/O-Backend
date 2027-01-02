@@ -3,6 +3,9 @@ const jwt = require("jsonwebtoken");
 
 const { JWT_SECRET } = require("../utils/secrets");
 
+function unavailable(res) {
+  if (!res.headersSent) res.status(503).json({ error: "Could not verify your session. Please try again." });
+}
 const _docActive = new Map();
 const _staffActive = new Map();
 const _STAFF_TABLES = { nurseId: "nurses", frontOfficeStaffId: "front_office_staff", pharmacyStaffId: "pharmacy_staff", labStaffId: "hospital_lab_staff", insuranceDeskId: "insurance_desk_staff" };
@@ -23,7 +26,7 @@ function staffActiveCheck(req, res, next) {
       _staffActive.set(key, { ok, t: Date.now() });
       return ok ? next() : deny();
     },
-    (e) => { console.warn("[auth] staff active check:", e.message); next(); }
+    (e) => { console.warn("[auth] staff active check:", e.message); unavailable(res); }
   );
 }
 
@@ -40,7 +43,7 @@ function doctorActiveCheck(req, res, next) {
       _docActive.set(u.doctorId, { ok, t: Date.now() });
       return ok ? next() : deny();
     },
-    (e) => { console.warn("[auth] doctor active check:", e.message); next(); }
+    (e) => { console.warn("[auth] doctor active check:", e.message); unavailable(res); }
   );
 }
 
@@ -55,11 +58,11 @@ function hospitalAdminPlanCheck(req, res, next) {
   const { pool } = require("../db/init");
   pool.query("SELECT plan FROM hospitals WHERE id=$1", [u.hospitalId]).then(
     (r) => {
-      const basic = !!r.rows[0] && r.rows[0].plan === "basic";
+      const basic = !r.rows[0] || r.rows[0].plan === "basic";
       _haPlan.set(u.hospitalId, { basic, t: Date.now() });
       return basic ? deny() : next();
     },
-    (e) => { console.warn("[auth] plan check:", e.message); next(); }
+    (e) => { console.warn("[auth] plan check:", e.message); unavailable(res); }
   );
 }
 
@@ -112,7 +115,7 @@ function requireAuth(req, res, next) {
       doctorActiveCheck(req, res, () => staffActiveCheck(req, res, () => hospitalAdminPlanCheck(req, res, () => passwordChangeCheck(req, res, next))));
     }).catch((e) => {
       console.warn("[auth] blacklist check failed:", e.message);
-      res.status(503).json({ error: "Could not verify your session. Please try again." });
+      return unavailable(res);
     });
     return;
   } catch (err) {
