@@ -70,7 +70,14 @@ router.get("/doctor/:doctorId", requireAuth, async (req, res) => {
   try {
     await ready;
     const { rows } = await pool.query(LIST_SQL + " WHERE l.doctor_id=$1 AND l.date >= $2 ORDER BY l.date, l.session", [req.params.doctorId, todayIST()]);
-    res.json({ leaves: rows.map(rowOut) });
+    const u = req.user;
+    let full = u.role === "admin" || (u.role === "doctor" && u.doctorId === req.params.doctorId);
+    const hid = u.hospitalId || u.hospital_id;
+    if (!full && hid && u.role !== "patient") {
+      const d = (await pool.query("SELECT hospital_id FROM doctors WHERE id=$1", [req.params.doctorId])).rows[0];
+      full = !!(d && d.hospital_id === hid);
+    }
+    res.json({ leaves: rows.map((r) => full ? rowOut(r) : { id: r.id, doctorId: r.doctor_id, date: r.date, session: r.session }) });
   } catch (e) { res.status(500).json({ error: "Could not load leaves" }); }
 });
 
