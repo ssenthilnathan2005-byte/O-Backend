@@ -73,7 +73,7 @@ router.get("/doctor/:doctorId", requireAuth, async (req, res) => {
     const u = req.user;
     let full = u.role === "admin" || (u.role === "doctor" && u.doctorId === req.params.doctorId);
     const hid = u.hospitalId || u.hospital_id;
-    if (!full && hid && u.role !== "patient") {
+    if (!full && hid && (u.role === "hospital_admin" || u.frontOfficeStaffId)) {
       const d = (await pool.query("SELECT hospital_id FROM doctors WHERE id=$1", [req.params.doctorId])).rows[0];
       full = !!(d && d.hospital_id === hid);
     }
