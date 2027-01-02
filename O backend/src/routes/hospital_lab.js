@@ -104,17 +104,28 @@ router.get("/orders", requireAuth, requireAnyPerm("lab", "billing"), async (req,
 router.post("/orders", requireAuth, requirePerm("lab"), async (req, res) => {
   try {
     const hospitalId = req.user.role === "admin" ? req.body.hospitalId : req.user.hospitalId;
-    const { patientName, patientId, doctorId, doctorName, bookingId, testId, testName, priority, notes } = req.body;
-    if (!patientName || !testId) return res.status(400).json({ error: "patientName and testId required" });
-
-    // Duplicate prevention: same patient (UHID) cannot be ordered the same lab test twice
-    let dupPatientId = patientId || null;
-    if (!dupPatientId && req.body.uhid) {
-      const { rows: pu } = await pool.query("SELECT id FROM users WHERE uhid = $1 AND role = 'patient'", [String(req.body.uhid).trim().toUpperCase()]);
-      if (!pu.length) return res.status(404).json({ error: "No patient found with that UHID" });
-      dupPatientId = pu[0].id;
+    const { bookingId, testId, priority, notes } = req.body;
+    let { doctorId, doctorName } = req.body;
+    const uhid = String(req.body.uhid || "").trim().toUpperCase();
+    const bad = (code, error) => res.status(code).json({ error });
+    if (!hospitalId || !testId) return bad(400, "testId required");
+    if (!uhid) return bad(400, "Patient UHID is required");
+    const test = (await pool.query("SELECT name FROM hospital_lab_tests WHERE id=$1 AND hospital_id=$2 AND is_active=1", [testId, hospitalId])).rows[0];
+    if (!test) return bad(404, "Test not found in this hospital");
+    const patient = (await pool.query("SELECT id, name FROM users WHERE uhid=$1 AND role='patient'", [uhid])).rows[0];
+    if (!patient) return bad(404, "No patient found with that UHID");
+    if (bookingId) {
+      const bk = (await pool.query("SELECT b.doctor_id FROM bookings b JOIN doctors d ON d.id=b.doctor_id WHERE b.id=$1 AND d.hospital_id=$2 AND b.patient_id=$3", [bookingId, hospitalId, patient.id])).rows[0];
+      if (!bk) return bad(400, "Booking does not match this patient and hospital");
+      if (doctorId && doctorId !== bk.doctor_id) return bad(400, "Doctor does not match the booking");
+      doctorId = bk.doctor_id;
     }
-    if (!dupPatientId) return res.status(400).json({ error: "Patient UHID is required" });
+    if (doctorId) {
+      const doc = (await pool.query("SELECT name FROM doctors WHERE id=$1 AND hospital_id=$2", [doctorId, hospitalId])).rows[0];
+      if (!doc) return bad(400, "Doctor is not in this hospital");
+      doctorName = doc.name;
+    }
+    const dupPatientId = patient.id, patientName = patient.name, testName = test.name;
     const dup = await findLabDuplicate(pool, { patientId: dupPatientId, testId });
     if (dup) return res.status(409).json({ error: "This patient has already booked this test.", code: "DUPLICATE_LAB_BOOKING" });
     const id = `hlo_${nanoid(10)}`;
